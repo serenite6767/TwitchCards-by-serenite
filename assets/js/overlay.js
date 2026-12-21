@@ -1,0 +1,269 @@
+// TwitchCards — оверлей для OBS (прозрачный фон, красивый показ карточек)
+(() => {
+'use strict';
+
+
+// Классический скрипт (не модуль), чтобы работал и при открытии файла напрямую.
+const { RARITIES, getAllCards, getSettings, MSG_KEY } = window.TCStore;
+
+const params = new URLSearchParams(location.search);
+if (params.has('preview')) document.body.classList.add('is-preview');
+
+let settings = getSettings();
+if (params.get('duration')) settings.duration = Number(params.get('duration')) || settings.duration;
+if (params.get('pos')) settings.pos = params.get('pos');
+
+const stage = document.getElementById('stage');
+const queue = [];
+let showing = false;
+let hideTimer = null;
+let currentEl = null;
+
+const PARTICLE_COUNT = { gray: 0, blue: 7, purple: 12, yellow: 18 };
+
+function clampDuration(value) {
+  return Math.min(30000, Math.max(1200, (Number(value) || 6) * 1000));
+}
+
+function applyPosition() {
+  document.body.dataset.pos = settings.pos || 'center';
+}
+applyPosition();
+
+// ===== Очередь показов =====
+
+function pushCard(card) {
+  if (!card || !card.image) return;
+  queue.push(card);
+  if (queue.length > 12) queue.splice(0, queue.length - 12);
+  if (!showing) next();
+}
+
+function next() {
+  clearTimeout(hideTimer);
+  if (!queue.length) {
+    showing = false;
+    return;
+  }
+  showing = true;
+  showCard(queue.shift());
+}
+
+function clearAll() {
+  queue.length = 0;
+  clearTimeout(hideTimer);
+  showing = false;
+  if (currentEl) {
+    const el = currentEl;
+    currentEl = null;
+    el.classList.remove('is-in');
+    el.classList.add('is-out');
+    setTimeout(() => el.remove(), 450);
+  }
+}
+
+function hideCurrent() {
+  clearTimeout(hideTimer);
+  if (!currentEl) {
+    showing = false;
+    return;
+  }
+  const el = currentEl;
+  currentEl = null;
+  el.classList.remove('is-in');
+  el.classList.add('is-out');
+  setTimeout(() => {
+    el.remove();
+    if (queue.length) next();
+    else showing = false;
+  }, 420);
+}
+
+// ===== Отрисовка карточки =====
+
+function showCard(card) {
+  const rarity = RARITIES[card.rarity] ? card.rarity : 'gray';
+  const meta = RARITIES[rarity];
+
+  const el = document.createElement('div');
+  el.className = 'reveal';
+  el.dataset.rarity = rarity;
+
+  const glow = document.createElement('div');
+  glow.className = 'reveal-glow';
+
+  const rays = document.createElement('div');
+  rays.className = 'reveal-rays';
+
+  const particles = document.createElement('div');
+  particles.className = 'reveal-particles';
+  const count = PARTICLE_COUNT[rarity] ?? 0;
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement('span');
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 120 + Math.random() * 160;
+    p.style.setProperty('--tx', `${(Math.cos(angle) * dist).toFixed(1)}px`);
+    p.style.setProperty('--ty', `${(Math.sin(angle) * dist).toFixed(1)}px`);
+    p.style.setProperty('--size', `${(3 + Math.random() * 5).toFixed(1)}px`);
+    p.style.setProperty('--delay', `${(Math.random() * 0.35).toFixed(2)}s`);
+    p.style.setProperty('--dur', `${(0.9 + Math.random() * 0.9).toFixed(2)}s`);
+    particles.appendChild(p);
+  }
+
+  const cardEl = document.createElement('div');
+  cardEl.className = 'reveal-card';
+  const img = document.createElement('img');
+  img.alt = '';
+  img.src = card.image;
+  const shine = document.createElement('div');
+  shine.className = 'reveal-shine';
+  cardEl.append(img, shine);
+
+  const label = document.createElement('div');
+  label.className = 'reveal-label';
+  const nameEl = document.createElement('div');
+  nameEl.className = 'reveal-name';
+  nameEl.textContent = card.name || '';
+  const rarityEl = document.createElement('div');
+  rarityEl.className = 'reveal-rarity';
+  const dot = document.createElement('i');
+  dot.className = 'dot';
+  dot.style.background = meta.color;
+  rarityEl.append(dot, document.createTextNode(meta.label));
+  label.append(nameEl, rarityEl);
+
+  el.append(glow, rays, particles, cardEl, label);
+  if (card.by) {
+    const byEl = document.createElement('div');
+    byEl.className = 'reveal-by';
+    byEl.textContent = `выбил ${card.by}`;
+    label.appendChild(byEl);
+  }
+  stage.appendChild(el);
+  currentEl = el;
+
+  // Запуск анимации появления. Основной путь — rAF, но если кадры
+  // не рисуются (фоновая вкладка, OBS), сработает таймер-подстраховка.
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    el.classList.add('is-in');
+  };
+  requestAnimationFrame(() => requestAnimationFrame(start));
+  setTimeout(start, 90);
+
+  hideTimer = setTimeout(hideCurrent, clampDuration(settings.duration));
+}
+
+// ===== Приём команд из админки (BroadcastChannel + localStorage) =====
+
+const seen = new Set();
+
+function handleMessage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.id) {
+    if (seen.has(msg.id)) return;
+    seen.add(msg.id);
+    if (seen.size > 300) seen.clear();
+  }
+  if (msg.type === 'reveal' && msg.card) {
+    pushCard(msg.card);
+  } else if (msg.type === 'clear') {
+    clearAll();
+  } else if (msg.type === 'settings' && msg.settings) {
+    settings = { ...settings, ...msg.settings };
+    applyPosition();
+  }
+}
+
+let channel = null;
+try { channel = new BroadcastChannel('twitchcards'); } catch { /* не поддерживается */ }
+if (channel) channel.addEventListener('message', (e) => handleMessage(e.data));
+
+window.addEventListener('storage', (e) => {
+  if (e.key !== MSG_KEY || !e.newValue) return;
+  try { handleMessage(JSON.parse(e.newValue)); } catch { /* ignore */ }
+});
+
+// Клавиша Escape (если окно в фокусе) — скрыть текущую карточку
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') clearAll();
+});
+
+// ===== Релей через локальный сервер (server.py) =====
+// Нужен, потому что OBS Browser Source — отдельный браузер, и BroadcastChannel /
+// localStorage из Chrome/Edge до него не доходят. Оверлей long-polling-ом
+// забирает команды с сервера.
+
+function startRelayPolling() {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  let since = 0;
+  let skipHistory = true;
+
+  const loop = async () => {
+    while (true) {
+      try {
+        const res = await fetch(`api/poll?since=${since}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.seq === 'number') since = data.seq;
+          if (Array.isArray(data.messages)) {
+            if (skipHistory) {
+              // при загрузке страницы не проигрываем старые команды
+              skipHistory = false;
+            } else {
+              data.messages.forEach((msg) => handleMessage(msg));
+            }
+          }
+        }
+      } catch (err) {
+        // сервер недоступен или перезапущен — ждём и пробуем снова
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+  };
+  loop();
+}
+
+if (!params.has('preview')) startRelayPolling();
+
+// ===== Демо-режим: overlay.html?demo=1 — случайные карточки по кругу =====
+
+function demoCard(rarity) {
+  const meta = RARITIES[rarity];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400">`
+    + `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">`
+    + `<stop offset="0" stop-color="${meta.color}"/><stop offset="1" stop-color="#101216"/>`
+    + `</linearGradient></defs>`
+    + `<rect width="300" height="400" fill="url(#g)"/>`
+    + `<text x="150" y="208" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#ffffff" text-anchor="middle">DEMO</text>`
+    + `</svg>`;
+  return {
+    name: `Демо-карточка · ${meta.label}`,
+    rarity,
+    image: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
+  };
+}
+
+async function startDemo() {
+  let cards = [];
+  try {
+    cards = await Promise.race([
+      getAllCards(),
+      new Promise((resolve) => setTimeout(() => resolve([]), 1500)),
+    ]);
+  } catch { cards = []; }
+  if (!cards.length) cards = ['gray', 'blue', 'purple', 'yellow'].map(demoCard);
+  let index = Math.floor(Math.random() * cards.length);
+  const interval = Math.max(1500, (Number(params.get('interval')) || 4) * 1000);
+  setTimeout(() => pushCard(cards[index]), 400);
+  setInterval(() => {
+    index = (index + 1) % cards.length;
+    pushCard(cards[index]);
+  }, interval);
+}
+
+if (params.has('demo')) startDemo();
+})();
+

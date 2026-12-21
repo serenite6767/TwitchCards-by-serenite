@@ -1,0 +1,1020 @@
+// TwitchCards — интерфейс: коллекция, загрузка карточек, управление оверлеем
+(() => {
+'use strict';
+
+
+// Классический скрипт (не модуль), чтобы работал и при открытии файла напрямую.
+const {
+  RARITIES, RARITY_ORDER, getAllCards, addCards, deleteCard, compressImage,
+  detectRarityFromName, getSettings, saveSettings, sendToOverlays, uid,
+} = window.TCStore;
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6.5 7l.8 12.1a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/><path d="M10 11v5.5M14 11v5.5"/></svg>',
+  close: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+};
+
+const state = {
+  cards: [],
+  filter: 'all',
+  query: '',
+  uploadRarity: 'gray',
+  autoDetect: true,
+  queue: [],       // { key, name, rarity, image, error }
+  testRarity: 'random',
+  twitch: { status: null, log: [] },
+};
+
+// ===== Общие помощники =====
+
+function plural(n, one, few, many) {
+  const n10 = n % 10;
+  const n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return one;
+  if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return few;
+  return many;
+}
+
+function cardCountLabel(n) {
+  return `${n} ${plural(n, 'карточка', 'карточки', 'карточек')}`;
+}
+
+let toastTimer = null;
+function toast(text) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('is-visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('is-visible'), 2600);
+}
+
+function makeChip({ id, label, color = null, active = false, dataAttr = 'rarity' }) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'chip' + (active ? ' is-active' : '');
+  btn.dataset[dataAttr] = id;
+  if (color) {
+    const dot = document.createElement('i');
+    dot.className = 'dot';
+    dot.style.background = color;
+    btn.appendChild(dot);
+  }
+  const span = document.createElement('span');
+  span.textContent = label;
+  btn.appendChild(span);
+  return btn;
+}
+
+// ===== Предупреждение, если админка и оверлей на разных адресах =====
+
+function renderOriginWarning() {
+  const el = $('#origin-warning');
+  if (!el) return;
+  const isFile = location.protocol === 'file:';
+  el.hidden = !isFile;
+  const link = $('#origin-warning-link');
+  if (link) link.textContent = 'http://localhost:8080/';
+}
+
+// ===== Инициализация и вкладки =====
+
+async function init() {
+  bindTabs();
+  bindCollection();
+  bindUpload();
+  bindOverlayPanel();
+  renderOriginWarning();
+  bindTwitch();
+  state.twitch.log = loadDrops();
+  renderDrops();
+  startTwitchEventsPolling();
+
+  try {
+    state.cards = await getAllCards();
+  } catch (err) {
+    console.error(err);
+    toast('Не удалось открыть хранилище карточек');
+  }
+  state.cards.sort((a, b) => b.createdAt - a.createdAt);
+
+  renderFilters();
+  renderCollection();
+  renderOverlayPanel();
+}
+
+function bindTabs() {
+  $$('.tab').forEach((tab) => tab.addEventListener('click', () => setTab(tab.dataset.tab)));
+  $('#empty-upload').addEventListener('click', () => setTab('upload'));
+  const initial = location.hash.replace('#', '');
+  if (['collection', 'upload', 'overlay', 'twitch'].includes(initial)) setTab(initial);
+}
+
+function setTab(name) {
+  $$('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.tab === name));
+  $$('.panel').forEach((p) => p.classList.toggle('is-active', p.id === `panel-${name}`));
+  try { history.replaceState(null, '', `#${name}`); } catch { /* file:// в некоторых браузерах */ }
+  if (name === 'overlay') updateRelayStatus();
+  if (name === 'twitch') renderTwitchPanel();
+}
+
+// ===== Коллекция =====
+
+function countByRarity(cards) {
+  const counts = { gray: 0, blue: 0, purple: 0, yellow: 0 };
+  cards.forEach((c) => { if (counts[c.rarity] !== undefined) counts[c.rarity]++; });
+  return counts;
+}
+
+function renderFilters() {
+  const wrap = $('#filters');
+  wrap.innerHTML = '';
+  const counts = countByRarity(state.cards);
+  const items = [
+    { id: 'all', label: 'Все', count: state.cards.length, color: null },
+    ...RARITY_ORDER.map((r) => ({ id: r, label: RARITIES[r].plural, count: counts[r], color: RARITIES[r].color })),
+  ];
+  items.forEach((item) => {
+    const btn = makeChip({
+      id: item.id, label: item.label, color: item.color,
+      active: state.filter === item.id, dataAttr: 'filter',
+    });
+    const b = document.createElement('b');
+    b.textContent = item.count;
+    btn.appendChild(b);
+    wrap.appendChild(btn);
+  });
+}
+
+function renderCollection() {
+  const grid = $('#card-grid');
+  const empty = $('#collection-empty');
+  const query = state.query.trim().toLowerCase();
+
+  const visible = state.cards.filter((c) =>
+    (state.filter === 'all' || c.rarity === state.filter) &&
+    (!query || c.name.toLowerCase().includes(query))
+  );
+
+  $('#collection-count').textContent = cardCountLabel(state.cards.length);
+
+  grid.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  visible.forEach((card) => frag.appendChild(cardTemplate(card)));
+  grid.appendChild(frag);
+
+  const isEmpty = visible.length === 0;
+  empty.hidden = !isEmpty;
+  grid.hidden = isEmpty;
+  if (isEmpty) {
+    const noCards = state.cards.length === 0;
+    $('#empty-title').textContent = noCards ? 'Карточек пока нет' : 'Ничего не найдено';
+    $('#empty-text').textContent = noCards
+      ? 'Загрузите изображения во вкладке «Загрузка» — можно сразу много.'
+      : 'Попробуйте изменить фильтр или поисковый запрос.';
+    $('#empty-upload').hidden = !noCards;
+  }
+}
+
+function cardTemplate(card) {
+  const r = RARITIES[card.rarity] || RARITIES.gray;
+  const el = document.createElement('article');
+  el.className = 'tcard';
+  el.dataset.id = card.id;
+  el.dataset.rarity = r.id;
+
+  const media = document.createElement('div');
+  media.className = 'tcard-media';
+  const img = document.createElement('img');
+  img.src = card.image;
+  img.alt = card.name;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  media.appendChild(img);
+
+  const badge = document.createElement('span');
+  badge.className = 'rarity-badge';
+  const dot = document.createElement('i');
+  dot.className = 'dot';
+  dot.style.background = r.color;
+  badge.append(dot, document.createTextNode(r.label));
+  media.appendChild(badge);
+  el.appendChild(media);
+
+  const body = document.createElement('div');
+  body.className = 'tcard-body';
+
+  const name = document.createElement('h3');
+  name.className = 'tcard-name';
+  name.textContent = card.name;
+  name.title = card.name;
+
+  const actions = document.createElement('div');
+  actions.className = 'tcard-actions';
+
+  const showBtn = document.createElement('button');
+  showBtn.type = 'button';
+  showBtn.className = 'icon-btn';
+  showBtn.dataset.action = 'show';
+  showBtn.title = 'Показать на стриме';
+  showBtn.setAttribute('aria-label', `Показать «${card.name}» на стриме`);
+  showBtn.innerHTML = ICONS.play;
+
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'icon-btn danger';
+  delBtn.dataset.action = 'delete';
+  delBtn.title = 'Удалить';
+  delBtn.setAttribute('aria-label', `Удалить «${card.name}»`);
+  delBtn.innerHTML = ICONS.trash;
+
+  actions.append(showBtn, delBtn);
+  body.append(name, actions);
+  el.appendChild(body);
+  return el;
+}
+
+function bindCollection() {
+  $('#filters').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-filter]');
+    if (!chip) return;
+    state.filter = chip.dataset.filter;
+    renderFilters();
+    renderCollection();
+  });
+
+  let searchTimer = null;
+  $('#search-input').addEventListener('input', (e) => {
+    const value = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.query = value;
+      renderCollection();
+    }, 120);
+  });
+
+  $('#card-grid').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const cardId = btn.closest('.tcard')?.dataset.id;
+    const card = state.cards.find((c) => c.id === cardId);
+    if (!card) return;
+
+    if (btn.dataset.action === 'show') {
+      revealCard(card);
+    } else if (btn.dataset.action === 'delete') {
+      try {
+        await deleteCard(card.id);
+        state.cards = state.cards.filter((c) => c.id !== card.id);
+        renderFilters();
+        renderCollection();
+        renderOverlayPanel();
+        toast(`«${card.name}» удалена`);
+      } catch (err) {
+        console.error(err);
+        toast('Не удалось удалить карточку');
+      }
+    }
+  });
+}
+
+// ===== Загрузка карточек =====
+
+function bindUpload() {
+  const drop = $('#dropzone');
+  const input = $('#file-input');
+
+  $('#browse-btn').addEventListener('click', (e) => { e.stopPropagation(); input.click(); });
+  drop.addEventListener('click', () => input.click());
+  drop.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+  });
+  input.addEventListener('change', () => {
+    addFilesToQueue(input.files);
+    input.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach((type) => {
+    drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add('is-drag'); });
+  });
+  ['dragleave', 'drop'].forEach((type) => {
+    drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.remove('is-drag'); });
+  });
+  drop.addEventListener('drop', (e) => {
+    if (e.dataTransfer?.files?.length) addFilesToQueue(e.dataTransfer.files);
+  });
+
+  // Перетаскивание в любое место панели загрузки тоже работает
+  const panel = $('#panel-upload');
+  panel.addEventListener('dragover', (e) => {
+    if (!e.target.closest('.dropzone')) e.preventDefault();
+  });
+  panel.addEventListener('drop', (e) => {
+    if (e.target.closest('.dropzone')) return;
+    e.preventDefault();
+    if (e.dataTransfer?.files?.length) addFilesToQueue(e.dataTransfer.files);
+  });
+
+  renderUploadRarityChips();
+  $('#upload-rarity-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-rarity]');
+    if (!chip) return;
+    state.uploadRarity = chip.dataset.rarity;
+    renderUploadRarityChips();
+  });
+
+  const autoDetect = $('#auto-detect');
+  autoDetect.checked = state.autoDetect;
+  autoDetect.addEventListener('change', () => {
+    state.autoDetect = autoDetect.checked;
+  });
+
+  $('#queue-clear').addEventListener('click', () => {
+    state.queue = [];
+    renderQueue();
+  });
+  $('#queue-add').addEventListener('click', commitQueue);
+
+  $('#queue-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="remove"]');
+    if (!btn) return;
+    const key = btn.closest('.qitem')?.dataset.key;
+    state.queue = state.queue.filter((i) => i.key !== key);
+    renderQueue();
+  });
+  $('#queue-list').addEventListener('change', (e) => {
+    const sel = e.target.closest('select.qrarity');
+    if (!sel) return;
+    const item = state.queue.find((i) => i.key === sel.closest('.qitem')?.dataset.key);
+    if (!item) return;
+    item.rarity = sel.value;
+    sel.closest('.qitem').dataset.rarity = sel.value;
+  });
+  $('#queue-list').addEventListener('input', (e) => {
+    const inp = e.target.closest('input.qname');
+    if (!inp) return;
+    const item = state.queue.find((i) => i.key === inp.closest('.qitem')?.dataset.key);
+    if (item) item.name = inp.value;
+  });
+}
+
+function renderUploadRarityChips() {
+  const wrap = $('#upload-rarity-chips');
+  wrap.innerHTML = '';
+  RARITY_ORDER.forEach((r) => {
+    wrap.appendChild(makeChip({
+      id: r, label: RARITIES[r].label, color: RARITIES[r].color,
+      active: state.uploadRarity === r,
+    }));
+  });
+}
+
+function addFilesToQueue(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'));
+  if (!files.length) {
+    toast('Выберите изображения: PNG, JPG или WebP');
+    return;
+  }
+
+  files.forEach((file) => {
+    const name = file.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim() || 'Без названия';
+    const detected = state.autoDetect ? detectRarityFromName(name) : null;
+    const item = { key: uid(), name, rarity: detected || state.uploadRarity, image: null, error: false };
+    state.queue.push(item);
+
+    compressImage(file)
+      .then((dataUrl) => { item.image = dataUrl; })
+      .catch((err) => { console.warn('Не удалось обработать файл', file.name, err); item.error = true; })
+      .finally(() => updateQueueItem(item));
+  });
+
+  renderQueue();
+  toast(`В очереди: ${cardCountLabel(state.queue.length)}`);
+}
+
+function queueItemTemplate(item) {
+  const el = document.createElement('div');
+  el.className = 'qitem';
+  el.dataset.key = item.key;
+  el.dataset.rarity = item.rarity;
+
+  const thumb = document.createElement('div');
+  thumb.className = 'qthumb' + (item.image ? '' : ' is-loading');
+  if (item.image) {
+    const img = document.createElement('img');
+    img.src = item.image;
+    img.alt = '';
+    thumb.appendChild(img);
+  }
+
+  const name = document.createElement('input');
+  name.className = 'qname';
+  name.type = 'text';
+  name.value = item.name;
+  name.placeholder = 'Название';
+  name.setAttribute('aria-label', 'Название карточки');
+
+  const sel = document.createElement('select');
+  sel.className = 'qrarity';
+  sel.setAttribute('aria-label', 'Редкость');
+  RARITY_ORDER.forEach((r) => {
+    const opt = document.createElement('option');
+    opt.value = r;
+    opt.textContent = RARITIES[r].label;
+    if (r === item.rarity) opt.selected = true;
+    sel.appendChild(opt);
+  });
+
+  const rm = document.createElement('button');
+  rm.type = 'button';
+  rm.className = 'icon-btn danger';
+  rm.dataset.action = 'remove';
+  rm.title = 'Убрать из очереди';
+  rm.setAttribute('aria-label', 'Убрать из очереди');
+  rm.innerHTML = ICONS.close;
+
+  el.append(thumb, name, sel, rm);
+  return el;
+}
+
+function renderQueue() {
+  const wrap = $('#upload-queue');
+  const list = $('#queue-list');
+  wrap.hidden = state.queue.length === 0;
+
+  list.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  state.queue.forEach((item) => frag.appendChild(queueItemTemplate(item)));
+  list.appendChild(frag);
+
+  $('#queue-count').textContent = state.queue.length ? `· ${state.queue.length}` : '';
+  $('#queue-add').textContent = state.queue.length ? `Добавить (${state.queue.length})` : 'Добавить';
+}
+
+function updateQueueItem(item) {
+  const el = $('#queue-list').querySelector(`.qitem[data-key="${CSS.escape(item.key)}"]`);
+  if (!el) return;
+  const thumb = el.querySelector('.qthumb');
+  thumb.classList.remove('is-loading');
+  if (item.image) {
+    const img = document.createElement('img');
+    img.src = item.image;
+    img.alt = '';
+    thumb.innerHTML = '';
+    thumb.appendChild(img);
+  }
+}
+
+async function commitQueue() {
+  if (!state.queue.length) return;
+
+  const processing = state.queue.filter((i) => !i.image && !i.error);
+  if (processing.length) {
+    toast(`Обрабатываем изображения… осталось ${processing.length}`);
+    return;
+  }
+
+  const ready = state.queue.filter((i) => i.image);
+  const failed = state.queue.filter((i) => i.error);
+  if (!ready.length) {
+    toast('Не удалось прочитать изображения');
+    state.queue = [];
+    renderQueue();
+    return;
+  }
+
+  const btn = $('#queue-add');
+  btn.disabled = true;
+  btn.textContent = 'Добавляем…';
+  try {
+    const now = Date.now();
+    const cards = ready.map((item, idx) => ({
+      id: uid(),
+      name: (item.name || '').trim() || 'Без названия',
+      rarity: item.rarity,
+      image: item.image,
+      createdAt: now + (ready.length - idx),
+    }));
+
+    await addCards(cards);
+    state.cards = [...cards, ...state.cards].sort((a, b) => b.createdAt - a.createdAt);
+    state.queue = failed;
+
+    renderFilters();
+    renderCollection();
+    renderOverlayPanel();
+    toast(`${cardCountLabel(cards.length)} добавлено в коллекцию`);
+    if (!failed.length) setTab('collection');
+  } catch (err) {
+    console.error(err);
+    toast('Не удалось сохранить карточки');
+  } finally {
+    btn.disabled = false;
+    renderQueue();
+  }
+}
+
+// ===== Панель оверлея =====
+
+function overlayUrl() {
+  const settings = getSettings();
+  const url = new URL('overlay.html', location.href);
+  url.searchParams.set('pos', settings.pos);
+  url.searchParams.set('duration', settings.duration);
+  return url.href;
+}
+
+function revealCard(card) {
+  if (!card) return;
+  sendToOverlays({
+    type: 'reveal',
+    card: { id: card.id, name: card.name, rarity: card.rarity, image: card.image, createdAt: card.createdAt },
+  });
+  toast(`«${card.name}» → на оверлей`);
+}
+
+function renderTestRarityChips() {
+  const wrap = $('#test-rarity-chips');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  wrap.appendChild(makeChip({
+    id: 'random', label: 'Любая', color: null,
+    active: state.testRarity === 'random', dataAttr: 'rarity',
+  }));
+  RARITY_ORDER.forEach((r) => {
+    wrap.appendChild(makeChip({
+      id: r, label: RARITIES[r].plural, color: RARITIES[r].color,
+      active: state.testRarity === r, dataAttr: 'rarity',
+    }));
+  });
+}
+
+function renderOverlayPanel() {
+  const settings = getSettings();
+  $('#overlay-url').textContent = overlayUrl();
+  $('#setting-duration').value = settings.duration;
+  $('#setting-pos').value = settings.pos;
+
+  const sel = $('#test-card');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const randomOpt = document.createElement('option');
+  randomOpt.value = '';
+  randomOpt.textContent = 'Случайная карточка';
+  sel.appendChild(randomOpt);
+  state.cards.forEach((c) => {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    opt.textContent = `${c.name} — ${RARITIES[c.rarity]?.label || ''}`;
+    sel.appendChild(opt);
+  });
+  sel.value = state.cards.some((c) => c.id === prev) ? prev : '';
+
+  renderTestRarityChips();
+  updateRelayStatus();
+}
+
+function applySettingsFromInputs() {
+  const duration = Math.min(30, Math.max(1, Number($('#setting-duration').value) || 6));
+  const pos = $('#setting-pos').value;
+  const settings = saveSettings({ duration, pos });
+  $('#setting-duration').value = settings.duration;
+  $('#overlay-url').textContent = overlayUrl();
+  sendToOverlays({ type: 'settings', settings });
+  toast('Настройки показа сохранены');
+}
+
+// Статус релея server.py: без него команды из браузера не доходят до OBS
+async function updateRelayStatus() {
+  const el = $('#relay-status');
+  if (!el) return;
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+    el.dataset.state = 'off';
+    el.textContent = 'Страница открыта не через сервер: запустите start-server.bat (python server.py) и откройте http://localhost:8080/ — иначе команды в OBS не дойдут.';
+    return;
+  }
+  try {
+    const res = await fetch('api/health', { cache: 'no-store' });
+    if (!res.ok) throw new Error('bad status');
+    el.dataset.state = 'on';
+    el.textContent = 'Релей активен — команды доходят до оверлея в OBS.';
+  } catch {
+    el.dataset.state = 'off';
+    el.textContent = 'Релей не запущен: закройте старый сервер и запустите python server.py (start-server.bat). Без него команды в OBS не дойдут.';
+  }
+}
+
+function bindOverlayPanel() {
+  renderTestRarityChips();
+
+  $('#copy-url').addEventListener('click', async () => {
+    const text = overlayUrl();
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Ссылка скопирована');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        toast('Ссылка скопирована');
+      } catch {
+        toast('Скопируйте ссылку вручную');
+      }
+      ta.remove();
+    }
+  });
+
+  $('#setting-duration').addEventListener('change', applySettingsFromInputs);
+  $('#setting-pos').addEventListener('change', applySettingsFromInputs);
+
+  $('#test-rarity-chips').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-rarity]');
+    if (!chip) return;
+    state.testRarity = chip.dataset.rarity;
+    renderTestRarityChips();
+  });
+
+  $('#test-show').addEventListener('click', () => {
+    if (!state.cards.length) {
+      toast('Сначала загрузите карточки');
+      return;
+    }
+    const id = $('#test-card').value;
+    let card = id ? state.cards.find((c) => c.id === id) : null;
+    if (!card) {
+      const pool = state.testRarity === 'random'
+        ? state.cards
+        : state.cards.filter((c) => c.rarity === state.testRarity);
+      if (!pool.length) {
+        toast('Нет карточек этой редкости');
+        return;
+      }
+      card = pool[Math.floor(Math.random() * pool.length)];
+    }
+    revealCard(card);
+  });
+
+  $('#test-hide').addEventListener('click', () => {
+    sendToOverlays({ type: 'clear' });
+    toast('Оверлей скрыт');
+  });
+}
+
+// ===== Twitch-интеграция =====
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fallback ниже */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* ignore */ }
+  ta.remove();
+  return ok;
+}
+
+function twitchServerAvailable() {
+  return location.protocol === 'http:' || location.protocol === 'https:';
+}
+
+async function twitchFetch(path, options) {
+  if (!twitchServerAvailable()) throw new Error('Страница открыта не через server.py');
+  const res = await fetch(path, options);
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data && data.error) msg = data.error;
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+function renderTwitchStatus(status) {
+  const el = $('#twitch-status');
+  if (!el) return;
+  if (!status) {
+    el.dataset.state = 'off';
+    el.textContent = 'Сервер server.py не запущен — Twitch-интеграция недоступна.';
+    return;
+  }
+  if (status.connected) {
+    el.dataset.state = 'on';
+    let text = `Twitch подключён: ${status.user_name || status.user_login}`;
+    text += status.reward_title ? ` · награда «${status.reward_title}»` : ' · выберите награду справа';
+    if (!status.enabled) text += ' · приём выключен';
+    el.textContent = text;
+  } else if (status.client_id) {
+    el.dataset.state = 'off';
+    el.textContent = 'Приложение сохранено, но Twitch не подключён — нажмите «Подключить Twitch».';
+  } else {
+    el.dataset.state = 'off';
+    el.textContent = 'Укажите Client ID и Client Secret приложения Twitch и нажмите «Сохранить».';
+  }
+  if (status.last_error) {
+    el.dataset.state = 'off';
+    el.textContent += ` · Ошибка: ${status.last_error}`;
+  }
+}
+
+function renderRewards(rewards, selectedId) {
+  const sel = $('#twitch-reward');
+  if (!sel) return;
+  sel.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = rewards.length ? '— не выбрана —' : '— список пуст —';
+  sel.appendChild(none);
+  rewards.forEach((r) => {
+    const opt = document.createElement('option');
+    opt.value = r.id;
+    opt.textContent = `${r.title} · ${r.cost} балл.` + (r.is_paused ? ' · на паузе' : '');
+    if (r.id === selectedId) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  sel.value = selectedId || '';
+}
+
+async function renderTwitchPanel() {
+  const warn = $('#twitch-origin-warning');
+  if (warn) warn.hidden = twitchServerAvailable();
+  if (!twitchServerAvailable()) {
+    renderTwitchStatus(null);
+    renderDrops();
+    return;
+  }
+  try {
+    const status = await twitchFetch('api/twitch/status');
+    state.twitch.status = status;
+    $('#twitch-redirect-uri').textContent = status.redirect_uri;
+    $('#twitch-client-id').value = status.client_id || '';
+    const secretInput = $('#twitch-client-secret');
+    secretInput.value = '';
+    secretInput.placeholder = status.has_secret ? 'Сохранён (оставьте пустым, чтобы не менять)' : 'Client Secret';
+    $('#twitch-enabled').checked = !!status.enabled;
+    renderRewards(status.rewards || [], status.reward_id);
+    renderTwitchStatus(status);
+  } catch (err) {
+    renderTwitchStatus(null);
+  }
+  renderDrops();
+}
+
+const DROPS_KEY = 'twitchcards:drops';
+
+function loadDrops() {
+  try {
+    const data = JSON.parse(localStorage.getItem(DROPS_KEY) || '[]');
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDrops(list) {
+  try { localStorage.setItem(DROPS_KEY, JSON.stringify(list.slice(0, 40))); } catch { /* ignore */ }
+}
+
+function addDropLog(entry) {
+  state.twitch.log.unshift(entry);
+  if (state.twitch.log.length > 40) state.twitch.log.length = 40;
+  saveDrops(state.twitch.log);
+  renderDrops();
+}
+
+function renderDrops() {
+  const wrap = $('#twitch-log');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const list = state.twitch.log;
+  if (!list.length) {
+    const p = document.createElement('p');
+    p.className = 'muted small';
+    p.textContent = 'Пока пусто. Здесь появятся выпадения после первой награды.';
+    wrap.appendChild(p);
+    return;
+  }
+  list.forEach((entry) => {
+    const meta = RARITIES[entry.rarity] || RARITIES.gray;
+    const row = document.createElement('div');
+    row.className = 'drop';
+    row.dataset.rarity = meta.id;
+
+    const time = document.createElement('span');
+    time.className = 'drop-time';
+    const d = new Date(entry.ts || Date.now());
+    time.textContent = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+    const who = document.createElement('span');
+    who.className = 'drop-who';
+    who.textContent = entry.user;
+
+    const what = document.createElement('span');
+    what.className = 'drop-card';
+    const dot = document.createElement('i');
+    dot.className = 'dot';
+    dot.style.background = meta.color;
+    what.append(dot, document.createTextNode(`${entry.name} · ${meta.label}`));
+
+    row.append(time, who, what);
+    wrap.appendChild(row);
+  });
+}
+
+// Выбор случайной карточки и показ её на оверлее (с именем зрителя)
+function drawCardFor(userName, opts = {}) {
+  const name = String(userName || 'Зритель').trim() || 'Зритель';
+  if (!state.cards.length) {
+    toast(`«${name}»: коллекция пуста — нечего выдать`);
+    return;
+  }
+  const card = state.cards[Math.floor(Math.random() * state.cards.length)];
+  sendToOverlays({
+    type: 'reveal',
+    card: { id: card.id, name: card.name, rarity: card.rarity, image: card.image, by: name },
+  });
+  addDropLog({ user: name, name: card.name, rarity: card.rarity, reward: opts.reward || '', ts: Date.now() });
+  toast(`«${name}» выбивает «${card.name}»`);
+  if (opts.redemptionId) {
+    twitchFetch('api/twitch/fulfill', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ redemption_id: opts.redemptionId }),
+    }).catch(() => { /* оставим награду невыполненной — не критично */ });
+  }
+}
+
+function handleTwitchEvent(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'twitch-redeem' && msg.redemption) {
+    const r = msg.redemption;
+    drawCardFor(r.user_name, { redemptionId: r.redemption_id || null, reward: r.reward_title || '' });
+  }
+}
+
+// События Twitch приходят из админки через long-poll сервера
+function startTwitchEventsPolling() {
+  if (!twitchServerAvailable()) return;
+  if (location.search.includes('nopoll')) return; // ?nopoll=1 — не опрашивать (отладка/автотесты)
+  let since = 0;
+  let skipHistory = true;
+  const loop = async () => {
+    while (true) {
+      try {
+        const res = await fetch(`api/twitch/events?since=${since}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.seq === 'number') since = data.seq;
+          if (Array.isArray(data.messages)) {
+            if (skipHistory) {
+              skipHistory = false; // не проигрываем старые события при загрузке
+            } else {
+              data.messages.forEach(handleTwitchEvent);
+            }
+          }
+        }
+      } catch { /* сервер недоступен */ }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  };
+  loop();
+}
+
+function bindTwitch() {
+  $('#copy-redirect').addEventListener('click', async () => {
+    const text = $('#twitch-redirect-uri').textContent.trim();
+    const ok = await copyText(text);
+    toast(ok ? 'Redirect URL скопирован' : 'Скопируйте адрес вручную');
+  });
+
+  const collectPatch = () => {
+    const patch = { client_id: $('#twitch-client-id').value.trim() };
+    const secret = $('#twitch-client-secret').value.trim();
+    if (secret) patch.client_secret = secret;
+    return patch;
+  };
+
+  $('#twitch-save').addEventListener('click', async () => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(collectPatch()),
+      });
+      state.twitch.status = status;
+      renderTwitchStatus(status);
+      toast('Сохранено');
+    } catch (err) {
+      toast('Не удалось сохранить: ' + err.message);
+    }
+  });
+
+  $('#twitch-connect').addEventListener('click', async () => {
+    try {
+      await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(collectPatch()),
+      });
+      location.href = 'api/twitch/auth';
+    } catch (err) {
+      toast('Не удалось перейти к Twitch: ' + err.message);
+    }
+  });
+
+  $('#twitch-disconnect').addEventListener('click', async () => {
+    try {
+      const status = await twitchFetch('api/twitch/disconnect', { method: 'POST', body: '{}' });
+      state.twitch.status = status;
+      renderTwitchPanel();
+      toast('Twitch отключён');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('#twitch-refresh-rewards').addEventListener('click', refreshRewards);
+
+  $('#twitch-reward').addEventListener('change', async (e) => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reward_id: e.target.value }),
+      });
+      state.twitch.status = status;
+      renderTwitchStatus(status);
+      toast(status.reward_id ? `Награда выбрана: ${status.reward_title || 'ок'}` : 'Награда снята');
+    } catch (err) {
+      toast('Не удалось сохранить награду: ' + err.message);
+    }
+  });
+
+  $('#twitch-enabled').addEventListener('change', async (e) => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: e.target.checked }),
+      });
+      state.twitch.status = status;
+      renderTwitchStatus(status);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('#twitch-simulate').addEventListener('click', () => {
+    const user = $('#twitch-test-user').value.trim() || 'Зритель';
+    drawCardFor(user, { reward: 'Тест (локально)' });
+  });
+
+  $('#twitch-simulate-real').addEventListener('click', async () => {
+    const user = $('#twitch-test-user').value.trim() || 'Зритель';
+    try {
+      await twitchFetch('api/twitch/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_name: user }),
+      });
+      toast('Тестовая награда отправлена через сервер');
+    } catch (err) {
+      toast('Сервер недоступен: ' + err.message);
+    }
+  });
+}
+
+async function refreshRewards() {
+  try {
+    const data = await twitchFetch('api/twitch/rewards');
+    const status = state.twitch.status || {};
+    const rewards = data.rewards || [];
+    renderRewards(rewards, status.reward_id);
+    toast(rewards.length ? `Наград: ${rewards.length}` : 'Управляемых наград нет — создайте награду в панели Twitch');
+  } catch (err) {
+    toast('Не удалось получить награды: ' + err.message);
+  }
+}
+
+init();
+})();
+
+
+
+

@@ -1,0 +1,286 @@
+/* TwitchCards — оверлей для OBS: прозрачный фон, анимация выпадения карточки */
+
+:root {
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Цвета редкостей */
+[data-rarity="gray"]   { --rc: #9aa4b2; --rc-soft: rgba(154, 164, 178, .16); --rc-glow: rgba(154, 164, 178, .35); }
+[data-rarity="blue"]   { --rc: #5b93ff; --rc-soft: rgba(91, 147, 255, .2);   --rc-glow: rgba(91, 147, 255, .55); }
+[data-rarity="purple"] { --rc: #ad6bff; --rc-soft: rgba(173, 107, 255, .22); --rc-glow: rgba(173, 107, 255, .6); }
+[data-rarity="yellow"] { --rc: #ffc94a; --rc-soft: rgba(255, 201, 74, .24);  --rc-glow: rgba(255, 201, 74, .65); }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body.ov {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body.ov {
+  font-family: var(--font);
+  color: #fff;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+/* ===== Сцена ===== */
+
+.stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4vh 6vw;
+  pointer-events: none;
+}
+
+body.ov[data-pos="right"] .stage { justify-content: flex-end; padding-right: 7vw; }
+body.ov[data-pos="left"]  .stage { justify-content: flex-start; padding-left: 7vw; }
+
+/* ===== Контейнер показа ===== */
+
+.reveal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: clamp(170px, 24vh, 280px);
+  opacity: 0;
+  transform: translateY(46px) scale(.86);
+  transition: opacity .5s cubic-bezier(.16, 1, .3, 1), transform .5s cubic-bezier(.16, 1, .3, 1);
+  perspective: 900px;
+}
+.reveal.is-in { opacity: 1; transform: none; }
+.reveal.is-out {
+  opacity: 0;
+  transform: translateY(-14px) scale(.94);
+  transition-duration: .35s;
+  transition-timing-function: ease-in;
+}
+
+/* Свечение позади карточки */
+.reveal-glow {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 175%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) scale(.6);
+  background: radial-gradient(circle, var(--rc-glow) 0%, var(--rc-soft) 38%, transparent 68%);
+  filter: blur(14px);
+  opacity: 0;
+  transition: opacity .7s ease .05s, transform .8s cubic-bezier(.16, 1, .3, 1) .05s;
+  pointer-events: none;
+}
+.reveal.is-in .reveal-glow { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+
+/* Лучи */
+.reveal-rays {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 185%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(from 0deg, var(--rc-glow) 0deg 5deg, transparent 5deg 22deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, .55) 36%, transparent 66%);
+  mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, .55) 36%, transparent 66%);
+  opacity: 0;
+  transition: opacity .9s ease .1s;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: raysSpin 18s linear infinite;
+}
+.reveal.is-in .reveal-rays { opacity: .6; }
+.reveal[data-rarity="gray"] .reveal-rays { display: none; }
+.reveal[data-rarity="blue"] .reveal-rays { opacity: 0; }
+.reveal[data-rarity="blue"].is-in .reveal-rays { opacity: .32; }
+.reveal[data-rarity="purple"].is-in .reveal-rays { opacity: .5; }
+.reveal[data-rarity="yellow"].is-in .reveal-rays { opacity: .7; }
+
+@keyframes raysSpin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to   { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+/* Частицы */
+.reveal-particles {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.reveal-particles span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--size, 4px);
+  height: var(--size, 4px);
+  border-radius: 50%;
+  background: var(--rc);
+  box-shadow: 0 0 10px var(--rc), 0 0 22px var(--rc-glow);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(.4);
+  animation: particle var(--dur, 1.2s) cubic-bezier(.2, .7, .3, 1) var(--delay, 0s) both;
+}
+.reveal.is-out .reveal-particles { display: none; }
+
+@keyframes particle {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(.4); }
+  15%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--tx, 0px)), calc(-50% + var(--ty, 0px))) scale(.15); }
+}
+
+/* ===== Карточка ===== */
+
+.reveal-card {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #101216;
+  border: 2px solid var(--rc);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .45),
+    0 24px 60px rgba(0, 0, 0, .6),
+    0 0 46px -6px var(--rc-glow),
+    0 0 110px -20px var(--rc-glow);
+  transform-origin: 50% 60%;
+}
+.reveal.is-in .reveal-card {
+  animation: cardPop .72s cubic-bezier(.18, .89, .28, 1.12) both;
+}
+.reveal.is-out .reveal-card {
+  animation: none;
+}
+
+@keyframes cardPop {
+  0%   { opacity: 0; transform: translateY(80px) scale(.45) rotateY(38deg) rotateZ(-7deg); }
+  55%  { opacity: 1; }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotateY(0deg) rotateZ(0deg); }
+}
+
+.reveal-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Блик, пробегающий по карточке */
+.reveal-shine {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg,
+    transparent 32%,
+    rgba(255, 255, 255, .55) 46%,
+    rgba(255, 255, 255, .08) 54%,
+    transparent 66%);
+  transform: translateX(-130%);
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+.reveal.is-in .reveal-shine {
+  animation: shineSweep 1.5s cubic-bezier(.3, .1, .3, 1) .42s both;
+}
+
+@keyframes shineSweep {
+  0%   { transform: translateX(-130%); opacity: 1; }
+  100% { transform: translateX(130%); opacity: 0; }
+}
+
+/* Внутренняя рамка-свечение по контуру для редких карточек */
+.reveal[data-rarity="purple"] .reveal-card::after,
+.reveal[data-rarity="yellow"] .reveal-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 26px rgba(255, 255, 255, .22), inset 0 0 60px var(--rc-soft);
+  pointer-events: none;
+}
+.reveal[data-rarity="yellow"] .reveal-card {
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .45),
+    0 24px 60px rgba(0, 0, 0, .6),
+    0 0 56px -4px var(--rc-glow),
+    0 0 140px -16px var(--rc-glow);
+}
+
+/* ===== Подпись под карточкой ===== */
+
+.reveal-label {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity .45s ease .28s, transform .45s cubic-bezier(.16, 1, .3, 1) .28s;
+}
+.reveal.is-in .reveal-label { opacity: 1; transform: none; }
+
+.reveal-name {
+  max-width: 100%;
+  font-size: clamp(15px, 2.1vh, 21px);
+  font-weight: 650;
+  letter-spacing: .01em;
+  color: #fff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, .85), 0 0 30px rgba(0, 0, 0, .6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reveal-rarity {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--rc);
+  text-shadow: 0 0 18px var(--rc-glow), 0 1px 8px rgba(0, 0, 0, .8);
+}
+
+.reveal-by {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: rgba(255, 255, 255, .82);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, .85);
+}
+
+/* Превью-режим (iframe в админке): тёмная «сцена» вместо прозрачности */
+body.ov.is-preview {
+  background:
+    radial-gradient(620px 420px at 50% 42%, rgba(91, 147, 255, .09), transparent 70%),
+    #111318;
+}
+body.ov.is-preview .reveal { width: clamp(120px, 20vh, 190px); gap: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal, .reveal-rays, .reveal-shine, .reveal-particles span { animation-duration: .01s !important; }
+}
+
