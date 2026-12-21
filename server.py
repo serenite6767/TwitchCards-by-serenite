@@ -227,7 +227,10 @@ class Handler(SimpleHTTPRequestHandler):
         self._json(404, {'error': 'not found'})
 
     def log_message(self, fmt, *args):
-        pass
+        try:
+            print('[http] ' + (fmt % args), flush=True)
+        except Exception:
+            pass
 
 
 def make_server(port, force_ipv4=False):
@@ -269,14 +272,15 @@ def main():
         print('Не удалось занять порт %d: %s' % (PORT, exc))
         print('Возможно, сервер уже запущен. Закройте его или задайте другой порт: set PORT=9000')
         return
-    print('TwitchCards server')
-    print('  Админка:        http://localhost:%d/' % PORT)
-    print('  Оверлей в OBS:  http://localhost:%d/overlay.html' % PORT)
-    print('  Проверка демо:  http://localhost:%d/overlay.html?demo=1' % PORT)
-    print('  Twitch OAuth:   %s' % REDIRECT_URI)
+    print('TwitchCards server', flush=True)
+    print('  Слушает:        0.0.0.0:%d (порт: %s)' % (PORT, os.environ.get('PORT', 'по умолчанию 8080')), flush=True)
+    print('  Админка:        http://localhost:%d/' % PORT, flush=True)
+    print('  Оверлей в OBS:  http://localhost:%d/overlay.html' % PORT, flush=True)
+    print('  Проверка демо:  http://localhost:%d/overlay.html?demo=1' % PORT, flush=True)
+    print('  Twitch OAuth:   %s' % REDIRECT_URI, flush=True)
     if PUBLIC_URL:
-        print('  Публичный адрес: %s' % PUBLIC_URL)
-    print('Остановить: Ctrl+C')
+        print('  Публичный адрес: %s' % PUBLIC_URL, flush=True)
+    print('Остановить: Ctrl+C', flush=True)
     TWITCH.start_polling()
     try:
         server.serve_forever()
