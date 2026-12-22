@@ -173,9 +173,9 @@
       <div class="overlay-grid">
         <div class="glass">
           <h2>1. Twitch-приложение — нужен только Client ID</h2>
-          <p class="muted small">Создайте приложение в <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">Twitch Developer Console</a> (тип — «Конфиденциально» или «виден всем», не важно) и добавьте Redirect URL ниже в поле OAuth Redirect URL. Client Secret не нужен: авторизация идёт через OAuth Implicit Flow. После сохранения нажмите «Подключить Twitch».</p>
+          <p class="muted small">Создайте приложение в <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">Twitch Developer Console</a> (тип — «Конфиденциально» или «виден всем», не важно). В поле OAuth Redirect URL добавьте адрес ниже (можно и корень сайта — Twitch разрешает до 10 адресов). Client Secret не нужен: авторизация идёт через OAuth Implicit Flow. После сохранения нажмите «Подключить Twitch».</p>
           <div class="copy-row">
-            <code id="twitch-redirect-uri">http://localhost:8080/</code>
+            <code id="twitch-redirect-uri">http://localhost:8080/auth/callback</code>
             <button class="btn" type="button" id="copy-redirect">Копировать</button>
           </div>
           <div class="fields" style="margin-top:12px">

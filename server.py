@@ -78,8 +78,8 @@ TWITCH_EVENTS = Relay()
 # например: set PUBLIC_URL=https://my-cards.onrender.com
 # На Bothost адрес подставляется сам из переменной DOMAIN.
 REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://localhost:%d/auth/callback' % PORT)
-# Redirect URL для Implicit Flow (без Client Secret) — корень сайта; именно его нужно указать в Twitch
-OAUTH_REDIRECT = (PUBLIC_URL + '/') if PUBLIC_URL else ('http://localhost:%d/' % PORT)
+# Redirect URL для Implicit Flow (без Client Secret) — тот же /auth/callback (он регистрируется в Twitch)
+OAUTH_REDIRECT = REDIRECT_URI
 TWITCH = TwitchIntegration(os.path.join(CONFIG_DIR, 'twitch_config.json'), REDIRECT_URI, TWITCH_EVENTS.publish, implicit_redirect_uri=OAUTH_REDIRECT)
 
 # ===== Зрители: сессии, выпадения, вход по коду из чата =====
@@ -247,6 +247,52 @@ class Handler(SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
 
+    def _implicit_landing(self):
+        """Страница-обработчик возврата Implicit Flow: токен приходит в #access_token=..."""
+        body = '''<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TwitchCards — вход через Twitch</title>
+<link rel="icon" href="data:,">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0e11;color:#e9ebef;font-family:system-ui,"Segoe UI",Arial,sans-serif}.box{max-width:540px;padding:28px;text-align:center}a{color:#7ea6ff}p{line-height:1.6}</style>
+</head><body><div class="box"><h2>TwitchCards</h2><p id="s">Обработка входа через Twitch…</p><p><a href="/#twitch">Вернуться в админку</a></p></div>
+<script>
+(function () {
+  var msg = document.getElementById('s');
+  var hash = location.hash ? location.hash.slice(1) : '';
+  var p = new URLSearchParams(hash);
+  var token = p.get('access_token') || '';
+  var st = p.get('state') || '';
+  var err = p.get('error_description') || p.get('error') || '';
+  if (!token) {
+    msg.textContent = err ? ('Twitch: ' + err) : 'Токен не получен — попробуйте войти ещё раз';
+    return;
+  }
+  var isViewer = st.indexOf('v_') === 0;
+  fetch(isViewer ? '/api/viewer/oauth' : '/api/twitch/oauth', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ access_token: token, state: st })
+  }).then(function (r) {
+    return r.json().then(function (j) { return { ok: r.ok, data: j }; });
+  }).then(function (res) {
+    if (!res.ok) throw new Error((res.data && res.data.error) || 'Ошибка входа');
+    location.replace(isViewer ? '/viewer.html' : '/#twitch');
+  }).catch(function (e) {
+    msg.textContent = 'Ошибка входа через Twitch: ' + e.message;
+  });
+})();
+</script></body></html>'''
+        data = body.encode('utf-8')
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
     def _html(self, code, text):
         body = (
             '<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">'
@@ -390,6 +436,11 @@ class Handler(SimpleHTTPRequestHandler):
             self._redirect(target)
             return
         if parsed.path == '/auth/callback':
+            qs = parse_qs(parsed.query)
+            if 'code' not in qs and 'error' not in qs:
+                # возврат Implicit Flow: токен в #access_token обработает страница
+                self._implicit_landing()
+                return
             try:
                 result = TWITCH.handle_callback(parse_qs(parsed.query))
             except Exception as exc:
