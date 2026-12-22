@@ -4,6 +4,8 @@
 
 const { RARITIES } = window.TCStore;
 const $ = (sel) => document.querySelector(sel);
+const ROOM = ((new URLSearchParams(location.search)).get('room') || 'default')
+  .trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'default';
 
 const state = {
   user: null,
@@ -19,7 +21,9 @@ function serverAvailable() {
 
 async function api(path, options) {
   if (!serverAvailable()) throw new Error('Страница открыта не через server.py');
-  const res = await fetch(path, { cache: 'no-store', ...(options || {}) });
+  const sep = path.indexOf('?') === -1 ? '?' : '&';
+  const url = path + sep + 'room=' + encodeURIComponent(ROOM);
+  const res = await fetch(url, { cache: 'no-store', ...(options || {}) });
   let data = null;
   try { data = await res.json(); } catch { /* ignore */ }
   if (!res.ok) {
@@ -224,7 +228,9 @@ async function handleOAuthHash() {
 
 async function init() {
   $('#viewer-logout').addEventListener('click', logout);
-  $('#viewer-login-btn').addEventListener('click', () => { location.href = 'auth/viewer'; });
+  $('#viewer-login-btn').addEventListener('click', () => {
+    location.href = 'auth/viewer?room=' + encodeURIComponent(ROOM);
+  });
   $('#viewer-code-login-btn').addEventListener('click', startLogin);
   $('#viewer-login-cancel').addEventListener('click', () => {
     stopLoginPolling();

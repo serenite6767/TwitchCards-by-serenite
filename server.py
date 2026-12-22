@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""TwitchCards — локальный сервер: статика + релей команд «админка -> оверлей».
+"""TwitchCards — сервер: статика + комнаты (у каждого стримера свои данные) + релей OBS + Twitch + чат + зрители.
 
-Зачем релей: OBS Browser Source — отдельный браузер, BroadcastChannel/localStorage
-не передают сообщения между разными браузерами. Админка шлёт команду POST /api/send,
-оверлей в OBS забирает её long-polling-ом GET /api/poll.
-
-Запуск:  python server.py      (порт по умолчанию 8080, другой: set PORT=9000)
+Комнаты: все ссылки/API содержат ?room=<id> (по умолчанию 'default').
+У каждой комнаты свои: relay-события оверлея, события Twitch, Twitch-конфиг,
+чат/бот, сессии и коллекции зрителей — данные разных стримеров не смешиваются.
 """
 import json
 import os
+import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -23,13 +23,11 @@ from twitch import TwitchIntegration
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get('PORT', '8080'))
-# Публичный адрес: PUBLIC_URL (вручную) или DOMAIN (Bothost задаёт автоматически)
 PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')
 if not PUBLIC_URL:
     _env_domain = os.environ.get('DOMAIN', '').strip().rstrip('/')
     if _env_domain:
         PUBLIC_URL = 'https://' + _env_domain.replace('https://', '').replace('http://', '')
-# Где хранить twitch_config.json: /app/data на хостинге (сохраняется между деплоями), иначе рядом
 CONFIG_DIR = os.environ.get('DATA_DIR', '').strip() or ('/app/data' if os.path.isdir('/app/data') else ROOT)
 try:
     os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -37,6 +35,10 @@ except OSError:
     CONFIG_DIR = ROOT
 KEEP_MESSAGES = 30
 POLL_TIMEOUT = 20.0
+REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://localhost:%d/auth/callback' % PORT)
+OAUTH_REDIRECT = REDIRECT_URI
+CODE_TTL = 600
+MAX_DROPS_KEPT = 300
 
 
 class Relay:
@@ -70,26 +72,6 @@ class Relay:
                 self.cond.wait(remaining)
 
 
-RELAY = Relay()
-
-# События Twitch (погашения наград) для админки — тот же механизм long-poll
-TWITCH_EVENTS = Relay()
-# Публичный адрес (хостинг/туннель) можно задать переменной окружения PUBLIC_URL,
-# например: set PUBLIC_URL=https://my-cards.onrender.com
-# На Bothost адрес подставляется сам из переменной DOMAIN.
-REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://localhost:%d/auth/callback' % PORT)
-# Redirect URL для Implicit Flow (без Client Secret) — тот же /auth/callback (он регистрируется в Twitch)
-OAUTH_REDIRECT = REDIRECT_URI
-TWITCH = TwitchIntegration(os.path.join(CONFIG_DIR, 'twitch_config.json'), REDIRECT_URI, TWITCH_EVENTS.publish, implicit_redirect_uri=OAUTH_REDIRECT)
-
-# ===== Зрители: сессии, выпадения, вход по коду из чата =====
-
-VIEWER_SESSIONS_FILE = os.path.join(CONFIG_DIR, 'viewer_sessions.json')
-VIEWER_DROPS_FILE = os.path.join(CONFIG_DIR, 'viewer_drops.json')
-CODE_TTL = 600
-MAX_DROPS_KEPT = 300
-
-
 def _load_json(path, default):
     try:
         with open(path, 'r', encoding='utf-8') as f:
@@ -108,15 +90,6 @@ def _save_json(path, data):
         pass
 
 
-STATE_LOCK = threading.Lock()
-VIEWER_SESSIONS = _load_json(VIEWER_SESSIONS_FILE, {})
-VIEWER_DROPS = _load_json(VIEWER_DROPS_FILE, [])
-LOGIN_CODES = {}
-CHAT_COOLDOWNS = {}
-CHAT_CONNECTED = False
-CHAT_INFO = 'Канал не указан'
-
-
 def parse_cookies(header):
     result = {}
     for part in (header or '').split(';'):
@@ -130,56 +103,190 @@ def viewer_cookie(sid):
     return 'tc_viewer=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' % sid
 
 
-def create_viewer_session(user):
-    sid = secrets.token_urlsafe(24)
-    with STATE_LOCK:
-        VIEWER_SESSIONS[sid] = {'user': user, 'ts': int(time.time())}
-        _save_json(VIEWER_SESSIONS_FILE, VIEWER_SESSIONS)
-    return sid
-
-
-def cleanup_login_codes():
-    now = time.time()
-    for code in list(LOGIN_CODES.keys()):
-        entry = LOGIN_CODES.get(code)
-        if not entry or now - entry.get('ts', 0) > CODE_TTL:
-            LOGIN_CODES.pop(code, None)
-
-
 def make_login_code():
     alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
     return ''.join(secrets.choice(alphabet) for _ in range(6))
 
 
-def chat_get_settings():
-    with TWITCH.lock:
-        return {'channel': TWITCH.config.get('channel_login', '')}
+ROOM_RE = re.compile(r'[^a-z0-9_-]')
 
 
-def chat_on_status(connected, info):
-    global CHAT_CONNECTED, CHAT_INFO
-    CHAT_CONNECTED = connected
-    CHAT_INFO = info
+def normalize_room(raw):
+    rid = ROOM_RE.sub('', str(raw or '').strip().lower())[:32]
+    return rid or 'default'
 
 
-def bot_reply(text):
-    """Ответ бота в чат (если бот подключён и ответы включены)."""
+class Room:
+    """Изолированная комната стримера: свои события, Twitch, чат, бот, сессии и выпадения."""
+
+    def __init__(self, room_id):
+        self.id = room_id
+        self.dir = os.path.join(CONFIG_DIR, 'rooms', room_id)
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+        except OSError:
+            self.dir = CONFIG_DIR
+        self.state_lock = threading.Lock()
+        self.relay = Relay()
+        self.twitch_events = Relay()
+        cfg_path = os.path.join(self.dir, 'twitch_config.json')
+        self.twitch = TwitchIntegration(
+            cfg_path, REDIRECT_URI,
+            self.twitch_events.publish, implicit_redirect_uri=OAUTH_REDIRECT)
+        self.sessions_file = os.path.join(self.dir, 'viewer_sessions.json')
+        self.drops_file = os.path.join(self.dir, 'viewer_drops.json')
+        self.sessions = _load_json(self.sessions_file, {})
+        self.drops = _load_json(self.drops_file, [])
+        self.login_codes = {}
+        self.chat_cooldowns = {}
+        self.chat_connected = False
+        self.chat_info = 'Канал не указан'
+        self.chat_bot_connected = False
+        self.chat_bot_info = 'Бот не подключён'
+        self.chat = ChatReader(self._chat_settings, self._on_chat_message, self._on_chat_status)
+        self.chat_bot = ChatBot(self._chatbot_settings, self._on_chatbot_status)
+        self.chat.start()
+        self.chat_bot.start()
+
+    def _chat_settings(self):
+        with self.twitch.lock:
+            return {'channel': self.twitch.config.get('channel_login', '')}
+
+    def _on_chat_status(self, connected, info):
+        self.chat_connected = connected
+        self.chat_info = info
+
+    def _chatbot_settings(self):
+        with self.twitch.lock:
+            c = self.twitch.config
+            return {
+                'channel': c.get('channel_login', ''),
+                'login': c.get('chat_bot_login', ''),
+                'token': c.get('chat_access_token', ''),
+                'enabled': bool(c.get('chat_bot_enabled', True)),
+            }
+
+    def _on_chatbot_status(self, connected, info):
+        self.chat_bot_connected = connected
+        self.chat_bot_info = info
+
+    def _on_chat_message(self, msg):
+        try:
+            handle_chat_message(self, msg)
+        except Exception:
+            pass
+
+    def create_session(self, user):
+        sid = secrets.token_urlsafe(24)
+        with self.state_lock:
+            self.sessions[sid] = {'user': user, 'ts': int(time.time())}
+            _save_json(self.sessions_file, self.sessions)
+        return sid
+
+    def viewer_by_sid(self, sid):
+        with self.state_lock:
+            sess = self.sessions.get(sid)
+        return sess.get('user') if sess else None
+
+    def drop_session(self, sid):
+        with self.state_lock:
+            self.sessions.pop(sid, None)
+            _save_json(self.sessions_file, self.sessions)
+
+    def cleanup_codes(self):
+        now = time.time()
+        for code in list(self.login_codes.keys()):
+            entry = self.login_codes.get(code)
+            if not entry or now - entry.get('ts', 0) > CODE_TTL:
+                self.login_codes.pop(code, None)
+
+    def add_drop(self, entry):
+        with self.state_lock:
+            self.drops.append(entry)
+            if len(self.drops) > MAX_DROPS_KEPT:
+                del self.drops[:-MAX_DROPS_KEPT]
+            _save_json(self.drops_file, self.drops)
+
+    def status(self):
+        st = self.twitch.public_status()
+        st['chat_connected'] = self.chat_connected
+        st['chat_info'] = self.chat_info
+        st['chat_bot_connected'] = self.chat_bot_connected
+        st['chat_bot_info'] = self.chat_bot_info
+        st['oauth_redirect'] = OAUTH_REDIRECT
+        st['room'] = self.id
+        return st
+
+
+ROOMS = {}
+ROOMS_LOCK = threading.Lock()
+STATE_ROOMS = {}
+STATE_ROOMS_LOCK = threading.Lock()
+
+
+def _claim_legacy_config(room_id):
+    """Старый однопользовательский twitch_config.json переносим ровно в одну (первую) комнату."""
+    marker = os.path.join(CONFIG_DIR, '.rooms_migrated')
+    if os.path.exists(marker):
+        return
     try:
-        with TWITCH.lock:
-            replies_on = bool(TWITCH.config.get('chat_bot_replies', True))
-        if replies_on:
-            CHAT_BOT.send(text)
+        room_dir = os.path.join(CONFIG_DIR, 'rooms', room_id)
+        os.makedirs(room_dir, exist_ok=True)
+        legacy = os.path.join(CONFIG_DIR, 'twitch_config.json')
+        dst = os.path.join(room_dir, 'twitch_config.json')
+        if os.path.isfile(legacy) and not os.path.exists(dst):
+            shutil.copyfile(legacy, dst)
+        with open(marker, 'w', encoding='utf-8') as f:
+            f.write(room_id)
     except Exception:
         pass
 
 
-def viewer_page_url():
-    if PUBLIC_URL:
-        return PUBLIC_URL + '/viewer.html'
-    return 'http://localhost:%d/viewer.html' % PORT
+def get_room(room_id):
+    rid = normalize_room(room_id)
+    with ROOMS_LOCK:
+        room = ROOMS.get(rid)
+        if room is None:
+            _claim_legacy_config(rid)
+            room = Room(rid)
+            ROOMS[rid] = room
+        return room
 
 
-def handle_chat_message(msg):
+def remember_oauth_state(url, room_id):
+    try:
+        state = parse_qs(urlparse(url).query).get('state', [''])[0]
+    except Exception:
+        state = ''
+    if state:
+        with STATE_ROOMS_LOCK:
+            if len(STATE_ROOMS) > 500:
+                STATE_ROOMS.clear()
+            STATE_ROOMS[state] = room_id
+    return state
+
+
+def resolve_oauth_state(state):
+    with STATE_ROOMS_LOCK:
+        return STATE_ROOMS.pop(str(state or ''), None)
+
+
+def viewer_page_url(room_id):
+    base = PUBLIC_URL if PUBLIC_URL else ('http://localhost:%d' % PORT)
+    return '%s/viewer.html?room=%s' % (base, room_id)
+
+
+def bot_reply(room, text):
+    try:
+        with room.twitch.lock:
+            replies_on = bool(room.twitch.config.get('chat_bot_replies', True))
+        if replies_on:
+            room.chat_bot.send(text)
+    except Exception:
+        pass
+
+
+def handle_chat_message(room, msg):
     text = (msg.get('text') or '').strip()
     if not text:
         return
@@ -188,36 +295,36 @@ def handle_chat_message(msg):
     mention = '@' + login if login else name
     # 1) Вход зрителя: сообщение с кодом из viewer.html
     tokens = [t.strip('.,!?;:()').upper() for t in text.split()]
-    with STATE_LOCK:
-        cleanup_login_codes()
+    with room.state_lock:
+        room.cleanup_codes()
         for token in tokens:
-            entry = LOGIN_CODES.get(token)
+            entry = room.login_codes.get(token)
             if entry and not entry.get('user'):
                 entry['user'] = {
                     'id': msg.get('user_id') or login or '',
                     'login': login,
                     'name': name,
                 }
-                bot_reply('%s, вход подтверждён — твои карточки: %s' % (mention, viewer_page_url()))
+                bot_reply(room, '%s, вход подтверждён — твои карточки: %s' % (mention, viewer_page_url(room.id)))
                 return
     low = text.lower()
     words = low.split()
     first = words[0].rstrip('.,!?;:()') if words else ''
-    with TWITCH.lock:
-        command = (TWITCH.config.get('chat_command') or '').strip().lower()
-        cooldown = int(TWITCH.config.get('chat_cooldown') or 0)
-        enabled = bool(TWITCH.config.get('chat_enabled', True))
+    with room.twitch.lock:
+        command = (room.twitch.config.get('chat_command') or '').strip().lower()
+        cooldown = int(room.twitch.config.get('chat_cooldown') or 0)
+        enabled = bool(room.twitch.config.get('chat_enabled', True))
     # 2) Команды-справка — бот отвечает всем
     if first in ('!помощь', '!help', '!команды', '!хелп'):
         parts = []
         if enabled and command:
             parts.append('%s — выбить карточку' % command)
-        parts.append('!мои — мои карточки (%s)' % viewer_page_url())
+        parts.append('!мои — мои карточки (%s)' % viewer_page_url(room.id))
         parts.append('!помощь — эта справка')
-        bot_reply('%s, команды: %s' % (mention, '; '.join(parts)))
+        bot_reply(room, '%s, команды: %s' % (mention, '; '.join(parts)))
         return
     if first in ('!мои', '!карточки', '!cards', '!коллекция'):
-        bot_reply('%s, мои карточки (вход через Twitch): %s' % (mention, viewer_page_url()))
+        bot_reply(room, '%s, мои карточки (вход через Twitch): %s' % (mention, viewer_page_url(room.id)))
         return
     # 3) Команда выдачи карточки (например, !карта)
     if not enabled or not command:
@@ -226,16 +333,16 @@ def handle_chat_message(msg):
         key = msg.get('user_id') or login or 'anon'
         now = time.time()
         wait = 0
-        with STATE_LOCK:
-            last = CHAT_COOLDOWNS.get(key, 0)
+        with room.state_lock:
+            last = room.chat_cooldowns.get(key, 0)
             if now - last < cooldown:
                 wait = int(cooldown - (now - last)) + 1
             else:
-                CHAT_COOLDOWNS[key] = now
+                room.chat_cooldowns[key] = now
         if wait:
-            bot_reply('%s, карточку можно тянуть раз в %d сек — подожди ещё %d сек.' % (mention, cooldown, wait))
+            bot_reply(room, '%s, карточку можно тянуть раз в %d сек — подожди ещё %d сек.' % (mention, cooldown, wait))
             return
-        TWITCH_EVENTS.publish({
+        room.twitch_events.publish({
             'type': 'chat-draw',
             'redemption': {
                 'redemption_id': None,
@@ -248,49 +355,11 @@ def handle_chat_message(msg):
         })
 
 
-CHAT = ChatReader(chat_get_settings, handle_chat_message, chat_on_status)
-
-CHAT_BOT_CONNECTED = False
-CHAT_BOT_INFO = 'Бот не подключён'
-
-
-def chatbot_get_settings():
-    with TWITCH.lock:
-        c = TWITCH.config
-        return {
-            'channel': c.get('channel_login', ''),
-            'login': c.get('chat_bot_login', ''),
-            'token': c.get('chat_access_token', ''),
-            'enabled': bool(c.get('chat_bot_enabled', True)),
-        }
-
-
-def chatbot_on_status(connected, info):
-    global CHAT_BOT_CONNECTED, CHAT_BOT_INFO
-    CHAT_BOT_CONNECTED = connected
-    CHAT_BOT_INFO = info
-
-
-CHAT_BOT = ChatBot(chatbot_get_settings, chatbot_on_status)
-
-
-def twitch_status():
-    status = TWITCH.public_status()
-    status['chat_connected'] = CHAT_CONNECTED
-    status['chat_info'] = CHAT_INFO
-    status['chat_bot_connected'] = CHAT_BOT_CONNECTED
-    status['chat_bot_info'] = CHAT_BOT_INFO
-    status['oauth_redirect'] = OAUTH_REDIRECT
-    return status
-
-
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
     def handle_one_request(self):
-        # Клиент мог закрыть вкладку/обновить страницу, пока висел long-poll —
-        # обрыв соединения (Broken pipe / reset) не считаем ошибкой сервера.
         try:
             super().handle_one_request()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -320,7 +389,7 @@ class Handler(SimpleHTTPRequestHandler):
 <title>TwitchCards — вход через Twitch</title>
 <link rel="icon" href="data:,">
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0e11;color:#e9ebef;font-family:system-ui,"Segoe UI",Arial,sans-serif}.box{max-width:540px;padding:28px;text-align:center}a{color:#7ea6ff}p{line-height:1.6}</style>
-</head><body><div class="box"><h2>TwitchCards</h2><p id="s">Обработка входа через Twitch…</p><p><a href="/#twitch">Вернуться в админку</a></p></div>
+</head><body><div class="box"><h2>TwitchCards</h2><p id="s">Обработка входа через Twitch…</p><p><a href="/">На главную</a></p></div>
 <script>
 (function () {
   var msg = document.getElementById('s');
@@ -330,7 +399,7 @@ class Handler(SimpleHTTPRequestHandler):
   var st = p.get('state') || '';
   var err = p.get('error_description') || p.get('error') || '';
   if (!token) {
-    msg.textContent = err ? ('Twitch: ' + err) : 'Токен не получен — попробуйте войти ещё раз';
+    msg.textContent = err ? ('Twitch: ' + err) : 'Токен не получен — попробуйте ещё раз';
     return;
   }
   var mode = st.indexOf('v_') === 0 ? 'viewer' : (st.indexOf('c_') === 0 ? 'chatbot' : 'broadcaster');
@@ -343,7 +412,7 @@ class Handler(SimpleHTTPRequestHandler):
     return r.json().then(function (j) { return { ok: r.ok, data: j }; });
   }).then(function (res) {
     if (!res.ok) throw new Error((res.data && res.data.error) || 'Ошибка входа');
-    location.replace(mode === 'viewer' ? '/viewer.html' : '/#twitch');
+    location.replace((res.data && res.data.redirect) || (mode === 'viewer' ? '/viewer.html' : '/'));
   }).catch(function (e) {
     msg.textContent = 'Ошибка входа через Twitch: ' + e.message;
   });
@@ -366,7 +435,7 @@ class Handler(SimpleHTTPRequestHandler):
             '<title>TwitchCards</title></head>'
             '<body style="font-family:system-ui;background:#0d0e11;color:#e9ebef;padding:40px;line-height:1.6">'
             '<h2>TwitchCards</h2><p>%s</p>'
-            '<p><a style="color:#7ea6ff" href="/#twitch">Вернуться в админку</a></p>'
+            '<p><a style="color:#7ea6ff" href="/">На главную</a></p>'
             '</body></html>' % escape(str(text))
         ).encode('utf-8')
         self.send_response(code)
@@ -385,16 +454,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header('Set-Cookie', set_cookie)
         self.end_headers()
 
-    def _current_viewer(self):
+    def _room(self, parsed):
+        qs = parse_qs(parsed.query)
+        return get_room((qs.get('room') or ['default'])[0])
+
+    def _current_viewer(self, room):
         cookies = parse_cookies(self.headers.get('Cookie', ''))
         sid = cookies.get('tc_viewer', '')
         if not sid:
             return None, ''
-        with STATE_LOCK:
-            sess = VIEWER_SESSIONS.get(sid)
-        if not sess:
-            return None, ''
-        return sess.get('user') or None, sid
+        return room.viewer_by_sid(sid), sid
 
     def _read_json(self):
         try:
@@ -416,102 +485,87 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == '/api/health':
-            self._json(200, {'ok': True, 'seq': RELAY.seq})
+            room = self._room(parsed)
+            self._json(200, {'ok': True, 'seq': room.relay.seq, 'room': room.id})
             return
         if parsed.path == '/api/poll':
-            self._long_poll_json(RELAY, parsed)
+            room = self._room(parsed)
+            self._long_poll_json(room.relay, parsed)
             return
         # --- Twitch ---
         if parsed.path == '/api/twitch/status':
-            self._json(200, twitch_status())
+            room = self._room(parsed)
+            self._json(200, room.status())
             return
         if parsed.path == '/api/twitch/check-client':
-            self._json(200, TWITCH.check_client())
+            room = self._room(parsed)
+            self._json(200, room.twitch.check_client())
             return
         if parsed.path == '/api/twitch/events':
-            self._long_poll_json(TWITCH_EVENTS, parsed)
-            return
-        # --- Зрители ---
-        if parsed.path == '/api/viewer/me':
-            user, _sid = self._current_viewer()
-            self._json(200, {'user': user})
-            return
-        if parsed.path == '/api/viewer/drops':
-            user, _sid = self._current_viewer()
-            if not user:
-                self._json(401, {'error': 'not logged in'})
-                return
-            with STATE_LOCK:
-                mine = [d for d in VIEWER_DROPS if d.get('user_id') == user.get('id')]
-            mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
-            self._json(200, {'user': user, 'drops': mine[:200]})
-            return
-        if parsed.path == '/api/viewer/login-status':
-            qs = parse_qs(parsed.query)
-            code = (qs.get('code') or [''])[0].strip().upper()
-            user = None
-            with STATE_LOCK:
-                cleanup_login_codes()
-                entry = LOGIN_CODES.get(code)
-                if entry and entry.get('user'):
-                    user = entry['user']
-                    LOGIN_CODES.pop(code, None)
-            if not user:
-                self._json(200, {'ok': False})
-                return
-            sid = create_viewer_session(user)
-            self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
+            room = self._room(parsed)
+            self._long_poll_json(room.twitch_events, parsed)
             return
         if parsed.path == '/api/twitch/rewards':
+            room = self._room(parsed)
             try:
-                rewards = TWITCH.list_rewards()
+                rewards = room.twitch.list_rewards()
             except Exception as exc:
                 self._json(500, {'error': str(exc)})
                 return
             self._json(200, {'rewards': rewards})
             return
-        if parsed.path == '/api/twitch/auth':
-            try:
-                target = TWITCH.build_auth_url()
-            except Exception as exc:
-                self._html(400, 'Не удалось начать подключение Twitch: %s' % exc)
-                return
-            self._redirect(target)
+        # --- Зрители ---
+        if parsed.path == '/api/viewer/me':
+            room = self._room(parsed)
+            user, _sid = self._current_viewer(room)
+            self._json(200, {'user': user, 'room': room.id})
             return
-        if parsed.path == '/auth/broadcaster':
-            try:
-                check = TWITCH.check_client()
-                if not check.get('ok'):
-                    self._html(400, 'Подключение Twitch недоступно: %s' % check.get('message'))
-                    return
-                target = TWITCH.build_implicit_auth_url('broadcaster')
-            except Exception as exc:
-                self._html(400, 'Не удалось начать подключение Twitch: %s' % exc)
+        if parsed.path == '/api/viewer/drops':
+            room = self._room(parsed)
+            user, _sid = self._current_viewer(room)
+            if not user:
+                self._json(401, {'error': 'not logged in'})
                 return
-            self._redirect(target)
+            with room.state_lock:
+                mine = [d for d in room.drops if d.get('user_id') == user.get('id')]
+            mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
+            self._json(200, {'user': user, 'drops': mine[:200]})
             return
-        if parsed.path == '/auth/viewer':
+        if parsed.path == '/api/viewer/login-status':
+            room = self._room(parsed)
+            qs = parse_qs(parsed.query)
+            code = (qs.get('code') or [''])[0].strip().upper()
+            user = None
+            with room.state_lock:
+                room.cleanup_codes()
+                entry = room.login_codes.get(code)
+                if entry and entry.get('user'):
+                    user = entry['user']
+                    room.login_codes.pop(code, None)
+            if not user:
+                self._json(200, {'ok': False})
+                return
+            sid = room.create_session(user)
+            self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
+            return
+        # --- OAuth редиректы ---
+        if parsed.path in ('/auth/broadcaster', '/auth/viewer', '/auth/chatbot', '/api/twitch/auth'):
+            room = self._room(parsed)
+            mode = {'/auth/broadcaster': 'broadcaster', '/auth/viewer': 'viewer', '/auth/chatbot': 'chatbot'}.get(parsed.path, 'broadcaster')
             try:
-                check = TWITCH.check_client()
-                if not check.get('ok'):
-                    self._html(400, 'Вход через Twitch недоступен: %s' % check.get('message'))
-                    return
-                target = TWITCH.build_implicit_auth_url('viewer')
+                if parsed.path != '/api/twitch/auth':
+                    check = room.twitch.check_client()
+                    if not check.get('ok'):
+                        self._html(400, 'Вход через Twitch недоступен: %s' % check.get('message'))
+                        return
+                if parsed.path == '/api/twitch/auth':
+                    target = room.twitch.build_auth_url()
+                else:
+                    target = room.twitch.build_implicit_auth_url(mode)
             except Exception as exc:
                 self._html(400, 'Не удалось начать вход через Twitch: %s' % exc)
                 return
-            self._redirect(target)
-            return
-        if parsed.path == '/auth/chatbot':
-            try:
-                check = TWITCH.check_client()
-                if not check.get('ok'):
-                    self._html(400, 'Подключение бота недоступно: %s' % check.get('message'))
-                    return
-                target = TWITCH.build_implicit_auth_url('chatbot')
-            except Exception as exc:
-                self._html(400, 'Не удалось начать подключение бота: %s' % exc)
-                return
+            remember_oauth_state(target, room.id)
             self._redirect(target)
             return
         if parsed.path == '/auth/callback':
@@ -520,16 +574,20 @@ class Handler(SimpleHTTPRequestHandler):
                 # возврат Implicit Flow: токен в #access_token обработает страница
                 self._implicit_landing()
                 return
+            # устаревший Authorization Code Flow
+            state = (qs.get('state') or [''])[0]
+            room_id = resolve_oauth_state(state) or 'default'
+            room = get_room(room_id)
             try:
-                result = TWITCH.handle_callback(parse_qs(parsed.query))
+                result = room.twitch.handle_callback(qs)
             except Exception as exc:
                 self._html(400, 'Ошибка входа через Twitch: %s' % exc)
                 return
             if result.get('mode') == 'viewer':
-                sid = create_viewer_session(result.get('user') or {})
-                self._redirect('/viewer.html', viewer_cookie(sid))
+                sid = room.create_session(result.get('user') or {})
+                self._redirect('/viewer.html?room=%s' % room.id, viewer_cookie(sid))
                 return
-            self._redirect('/#twitch')
+            self._redirect('/?room=%s#twitch' % room.id)
             return
         if parsed.path == '/':
             self.path = '/index.html'
@@ -538,25 +596,62 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         if parsed.path == '/api/send':
+            room = self._room(parsed)
             try:
                 payload = self._read_json()
             except ValueError as exc:
                 self._json(400, {'error': str(exc)})
                 return
-            seq = RELAY.publish(payload)
+            seq = room.relay.publish(payload)
             self._json(200, {'ok': True, 'seq': seq})
             return
-        # --- Twitch ---
+        # --- Implicit Flow: токен приходит с фронта, комната определяется по state ---
+        if parsed.path in ('/api/twitch/oauth', '/api/viewer/oauth', '/api/chat/oauth'):
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            token = str((data or {}).get('access_token') or '')
+            oauth_state = str((data or {}).get('state') or '')
+            expected = {'/api/twitch/oauth': 'broadcaster', '/api/viewer/oauth': 'viewer', '/api/chat/oauth': 'chatbot'}[parsed.path]
+            room_id = resolve_oauth_state(oauth_state)
+            if not room_id:
+                self._json(400, {'error': 'Сессия входа устарела — нажмите кнопку подключения заново'})
+                return
+            room = get_room(room_id)
+            if room.twitch.pop_state_mode(oauth_state) != expected:
+                self._json(400, {'error': 'Сессия входа устарела — нажмите кнопку подключения заново'})
+                return
+            try:
+                if expected == 'broadcaster':
+                    room.twitch.accept_broadcaster_token(token)
+                elif expected == 'viewer':
+                    user = room.twitch.accept_viewer_token(token)
+                    sid = room.create_session(user)
+                    self._json(200, {'ok': True, 'user': user, 'redirect': '/viewer.html?room=%s' % room.id},
+                               set_cookie=viewer_cookie(sid))
+                    return
+                else:
+                    room.twitch.accept_chatbot_token(token)
+                    room.chat_bot.notify()
+            except Exception as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            self._json(200, dict(room.status(), redirect='/?room=%s#twitch' % room.id))
+            return
+        room = self._room(parsed)
+        # --- Twitch (комната) ---
         if parsed.path == '/api/twitch/config':
             try:
                 patch = self._read_json()
             except ValueError as exc:
                 self._json(400, {'error': str(exc)})
                 return
-            TWITCH.update_config(patch)
-            CHAT.notify()
-            CHAT_BOT.notify()
-            self._json(200, twitch_status())
+            room.twitch.update_config(patch)
+            room.chat.notify()
+            room.chat_bot.notify()
+            self._json(200, room.status())
             return
         if parsed.path == '/api/twitch/rewards/create':
             try:
@@ -567,73 +662,60 @@ class Handler(SimpleHTTPRequestHandler):
             title = str((data or {}).get('title') or 'Карточка')
             cost = (data or {}).get('cost')
             try:
-                created = TWITCH.create_reward(title, cost)
+                created = room.twitch.create_reward(title, cost)
             except Exception as exc:
                 self._json(500, {'error': str(exc)})
                 return
-            self._json(200, {'ok': True, 'reward': created, 'rewards': TWITCH.rewards_cache})
+            self._json(200, {'ok': True, 'reward': created, 'rewards': room.twitch.rewards_cache})
             return
         if parsed.path == '/api/twitch/disconnect':
-            TWITCH.disconnect()
-            self._json(200, twitch_status())
+            room.twitch.disconnect()
+            self._json(200, room.status())
             return
-        # --- Implicit Flow (без Client Secret): фронтенд присылает токен из #access_token ---
-        if parsed.path == '/api/twitch/oauth':
+        if parsed.path == '/api/twitch/fulfill':
             try:
                 data = self._read_json()
-            except ValueError as exc:
-                self._json(400, {'error': str(exc)})
-                return
-            token = str((data or {}).get('access_token') or '')
-            oauth_state = str((data or {}).get('state') or '')
-            if TWITCH.pop_state_mode(oauth_state) != 'broadcaster':
-                self._json(400, {'error': 'Сессия подключения устарела — нажмите «Подключить Twitch» заново'})
-                return
-            try:
-                TWITCH.accept_broadcaster_token(token)
+                ok = room.twitch.fulfill((data or {}).get('redemption_id'))
             except Exception as exc:
-                self._json(400, {'error': str(exc)})
+                self._json(500, {'error': str(exc)})
                 return
-            self._json(200, twitch_status())
+            self._json(200, {'ok': bool(ok)})
             return
-        if parsed.path == '/api/viewer/oauth':
+        if parsed.path == '/api/twitch/test':
             try:
                 data = self._read_json()
-            except ValueError as exc:
-                self._json(400, {'error': str(exc)})
-                return
-            token = str((data or {}).get('access_token') or '')
-            oauth_state = str((data or {}).get('state') or '')
-            if TWITCH.pop_state_mode(oauth_state) != 'viewer':
-                self._json(400, {'error': 'Сессия входа устарела — нажмите «Войти через Twitch» заново'})
-                return
-            try:
-                user = TWITCH.accept_viewer_token(token)
-            except Exception as exc:
-                self._json(400, {'error': str(exc)})
-                return
-            sid = create_viewer_session(user)
-            self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
+            except ValueError:
+                data = {}
+            name = str((data or {}).get('user_name') or 'Зритель')[:60]
+            seq = room.twitch_events.publish({
+                'type': 'twitch-redeem',
+                'redemption': {
+                    'redemption_id': None,
+                    'user_id': '',
+                    'user_login': '',
+                    'user_name': name,
+                    'reward_title': 'Тестовая награда',
+                    'redeemed_at': '',
+                },
+            })
+            self._json(200, {'ok': True, 'seq': seq})
             return
-        # --- Зрители и чат ---
         if parsed.path == '/api/viewer/login-code':
-            with TWITCH.lock:
-                channel = (TWITCH.config.get('channel_login') or '').strip().lstrip('#')
+            with room.twitch.lock:
+                channel = (room.twitch.config.get('channel_login') or '').strip().lstrip('#')
             if not channel:
                 self._json(400, {'error': 'Стример ещё не указал канал Twitch'})
                 return
             code = make_login_code()
-            with STATE_LOCK:
-                cleanup_login_codes()
-                LOGIN_CODES[code] = {'ts': time.time(), 'user': None}
+            with room.state_lock:
+                room.cleanup_codes()
+                room.login_codes[code] = {'ts': time.time(), 'user': None}
             self._json(200, {'code': code, 'channel': channel, 'ttl': CODE_TTL})
             return
         if parsed.path == '/api/viewer/logout':
-            _user, sid = self._current_viewer()
+            _user, sid = self._current_viewer(room)
             if sid:
-                with STATE_LOCK:
-                    VIEWER_SESSIONS.pop(sid, None)
-                    _save_json(VIEWER_SESSIONS_FILE, VIEWER_SESSIONS)
+                room.drop_session(sid)
             self._json(200, {'ok': True}, set_cookie='tc_viewer=; Path=/; Max-Age=0; SameSite=Lax')
             return
         if parsed.path == '/api/drops':
@@ -647,7 +729,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not user_id or not card:
                 self._json(400, {'error': 'need user_id and card'})
                 return
-            entry = {
+            room.add_drop({
                 'user_id': user_id,
                 'user_login': str(data.get('user_login') or ''),
                 'user_name': str(data.get('user_name') or ''),
@@ -658,38 +740,13 @@ class Handler(SimpleHTTPRequestHandler):
                     'image': str(card.get('image') or ''),
                 },
                 'ts': int(time.time()),
-            }
-            with STATE_LOCK:
-                VIEWER_DROPS.append(entry)
-                if len(VIEWER_DROPS) > MAX_DROPS_KEPT:
-                    del VIEWER_DROPS[:-MAX_DROPS_KEPT]
-                _save_json(VIEWER_DROPS_FILE, VIEWER_DROPS)
+            })
             self._json(200, {'ok': True})
             return
-        # --- Бот для чата (объявления о выпадениях) ---
-        if parsed.path == '/api/chat/oauth':
-            try:
-                data = self._read_json()
-            except ValueError as exc:
-                self._json(400, {'error': str(exc)})
-                return
-            token = str((data or {}).get('access_token') or '')
-            oauth_state = str((data or {}).get('state') or '')
-            if TWITCH.pop_state_mode(oauth_state) != 'chatbot':
-                self._json(400, {'error': 'Сессия подключения бота устарела — нажмите «Подключить бота» заново'})
-                return
-            try:
-                TWITCH.accept_chatbot_token(token)
-            except Exception as exc:
-                self._json(400, {'error': str(exc)})
-                return
-            CHAT_BOT.notify()
-            self._json(200, twitch_status())
-            return
         if parsed.path == '/api/chat/bot/disconnect':
-            TWITCH.disconnect_chatbot()
-            CHAT_BOT.notify()
-            self._json(200, twitch_status())
+            room.twitch.disconnect_chatbot()
+            room.chat_bot.notify()
+            self._json(200, room.status())
             return
         if parsed.path == '/api/chat/announce':
             try:
@@ -697,12 +754,12 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError as exc:
                 self._json(400, {'error': str(exc)})
                 return
-            with TWITCH.lock:
-                enabled = bool(TWITCH.config.get('chat_announce_enabled', True))
+            with room.twitch.lock:
+                enabled = bool(room.twitch.config.get('chat_announce_enabled', True))
             if not enabled:
                 self._json(200, {'ok': False, 'reason': 'disabled'})
                 return
-            sent = CHAT_BOT.send(str((data or {}).get('text') or ''))
+            sent = room.chat_bot.send(str((data or {}).get('text') or ''))
             self._json(200, {'ok': bool(sent), 'reason': '' if sent else 'bot-not-connected'})
             return
         if parsed.path == '/api/chat/test':
@@ -714,34 +771,8 @@ class Handler(SimpleHTTPRequestHandler):
             login = str((data or {}).get('login') or 'testuser').strip().lower() or 'testuser'
             name = str((data or {}).get('display_name') or login)
             user_id = str((data or {}).get('user_id') or ('test-' + login))
-            handle_chat_message({'user_id': user_id, 'login': login, 'name': name, 'text': text})
+            handle_chat_message(room, {'user_id': user_id, 'login': login, 'name': name, 'text': text})
             self._json(200, {'ok': True})
-            return
-        if parsed.path == '/api/twitch/fulfill':
-            try:
-                data = self._read_json()
-                ok = TWITCH.fulfill((data or {}).get('redemption_id'))
-            except Exception as exc:
-                self._json(500, {'error': str(exc)})
-                return
-            self._json(200, {'ok': bool(ok)})
-            return
-        if parsed.path == '/api/twitch/test':
-            try:
-                data = self._read_json()
-            except ValueError:
-                data = {}
-            name = str((data or {}).get('user_name') or 'Зритель')[:60]
-            seq = TWITCH_EVENTS.publish({
-                'type': 'twitch-redeem',
-                'redemption': {
-                    'redemption_id': None,
-                    'user_name': name,
-                    'reward_title': 'Тестовая награда',
-                    'redeemed_at': '',
-                },
-            })
-            self._json(200, {'ok': True, 'seq': seq})
             return
         self._json(404, {'error': 'not found'})
 
@@ -793,16 +824,13 @@ def main():
         return
     print('TwitchCards server', flush=True)
     print('  Слушает:        0.0.0.0:%d (порт: %s)' % (PORT, os.environ.get('PORT', 'по умолчанию 8080')), flush=True)
-    print('  Админка:        http://localhost:%d/' % PORT, flush=True)
-    print('  Оверлей в OBS:  http://localhost:%d/overlay.html' % PORT, flush=True)
-    print('  Проверка демо:  http://localhost:%d/overlay.html?demo=1' % PORT, flush=True)
+    print('  Админка:        http://localhost:%d/?room=default' % PORT, flush=True)
+    print('  Оверлей в OBS:  http://localhost:%d/overlay.html?room=default' % PORT, flush=True)
     print('  Twitch OAuth:   %s' % REDIRECT_URI, flush=True)
     if PUBLIC_URL:
         print('  Публичный адрес: %s' % PUBLIC_URL, flush=True)
+    print('Комнаты: у каждого стримера свой ?room=..., данные комнат изолированы.', flush=True)
     print('Остановить: Ctrl+C', flush=True)
-    TWITCH.start_polling()
-    CHAT.start()
-    CHAT_BOT.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -813,3 +841,10 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+
+
+
+
+

@@ -105,15 +105,36 @@ function saveSettings(patch) {
 let channel = null;
 try { channel = new BroadcastChannel('twitchcards'); } catch { /* не поддерживается */ }
 
+  // Комната стримера: ?room=... (в админке — из URL/локального хранилища, иначе новая)
+  const _qs = new URLSearchParams(location.search);
+  const _isAdmin = !/overlay\.html|viewer\.html/.test(location.pathname);
+  let _room = (_qs.get('room') || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (!_room) {
+    try { _room = localStorage.getItem('tc_room') || ''; } catch { _room = ''; }
+  }
+  if (!_room && _isAdmin) {
+    _room = 'r' + Math.random().toString(36).slice(2, 10);
+  }
+  if (!_room) _room = 'default';
+  if (_isAdmin) {
+    try { localStorage.setItem('tc_room', _room); } catch { /* ignore */ }
+  }
+  window.TC_ROOM = _room;
+  window.TCWithRoom = (path) => {
+    const sep = path.indexOf('?') === -1 ? '?' : '&';
+    return path + sep + 'room=' + encodeURIComponent(window.TC_ROOM || 'default');
+  };
+
 function sendToOverlays(msg) {
   const payload = { ...msg, id: uid(), ts: Date.now() };
   // Тот же браузер (превью в админке): BroadcastChannel + localStorage
   try { channel && channel.postMessage(payload); } catch { /* ignore */ }
   try { localStorage.setItem(MSG_KEY, JSON.stringify(payload)); } catch { /* слишком большая картинка — уйдёт через канал ниже */ }
-  // Другой браузер (OBS): релей на локальном сервере server.py
+  // Другой браузер (OBS): релей на локальном сервере server.py (своя комната)
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     try {
-      fetch('api/send', {
+      const url = window.TCWithRoom ? window.TCWithRoom('api/send') : 'api/send';
+      fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

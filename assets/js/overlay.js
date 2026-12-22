@@ -8,6 +8,7 @@ const { RARITIES, getAllCards, getSettings, MSG_KEY } = window.TCStore;
 
 const params = new URLSearchParams(location.search);
 if (params.has('preview')) document.body.classList.add('is-preview');
+const ROOM = (params.get('room') || 'default').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'default';
 
 let settings = getSettings();
 if (params.get('duration')) settings.duration = Number(params.get('duration')) || settings.duration;
@@ -204,7 +205,7 @@ function startRelayPolling() {
   const loop = async () => {
     while (true) {
       try {
-        const res = await fetch(`api/poll?since=${since}`, { cache: 'no-store' });
+        const res = await fetch(`api/poll?since=${since}&room=${encodeURIComponent(ROOM)}`, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (typeof data.seq === 'number') since = data.seq;

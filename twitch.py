@@ -49,7 +49,7 @@ class TwitchIntegration:
             'chat_bot_enabled': True, 'chat_announce_enabled': True, 'chat_bot_replies': True,
         }
         try:
-            with open(self.config_path, 'r', encoding='utf-8') as f:
+            with open(self.config_path, 'r', encoding='utf-8-sig') as f:
                 data = json.load(f)
             defaults.update({k: v for k, v in data.items() if k in defaults})
         except Exception:
@@ -553,11 +553,23 @@ class TwitchIntegration:
             user_id = self.config.get('user_id', '')
             reward_id = self.config.get('reward_id', '')
             reward_title = self.config.get('reward_title', '')
-        data = self._api('GET', '/channel_points/custom_rewards/redemptions', query={
-            'broadcaster_id': user_id,
-            'reward_id': reward_id,
-            'status': 'UNFULFILLED',
-        })
+        try:
+            data = self._api('GET', '/channel_points/custom_rewards/redemptions', query={
+                'broadcaster_id': user_id,
+                'reward_id': reward_id,
+                'status': 'UNFULFILLED',
+            })
+        except RuntimeError as exc:
+            text = str(exc)
+            low = text.lower()
+            if '403' in text and ('client' in low or 'manageable' in low):
+                raise RuntimeError(
+                    'Награда создана не этим приложением (например, в панели Twitch) — Twitch не отдаёт её погашения '
+                    'приложению. Нажмите «Создать награду» в админке и выберите новую награду.'
+                )
+            if '403' in text and ('affiliate' in low or 'partner' in low):
+                raise RuntimeError('Награды за баллы доступны только партнёрам/аффилиатам Twitch.')
+            raise
         items = data.get('data') or []
         # API отдаёт новые сверху — обрабатываем в хронологическом порядке
         for item in reversed(items):

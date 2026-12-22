@@ -90,6 +90,7 @@ async function init() {
   bindOverlayPanel();
   renderOriginWarning();
   bindTwitch();
+  applyRoomUi();
   await handleOAuthHash();
   state.twitch.log = loadDrops();
   renderDrops();
@@ -524,6 +525,7 @@ async function commitQueue() {
 function overlayUrl() {
   const settings = getSettings();
   const url = new URL('overlay.html', location.href);
+  url.searchParams.set('room', window.TC_ROOM || 'default');
   url.searchParams.set('pos', settings.pos);
   url.searchParams.set('duration', settings.duration);
   return url.href;
@@ -599,7 +601,7 @@ async function updateRelayStatus() {
     return;
   }
   try {
-    const res = await fetch('api/health', { cache: 'no-store' });
+    const res = await fetch(window.TCWithRoom ? window.TCWithRoom('api/health') : 'api/health', { cache: 'no-store' });
     if (!res.ok) throw new Error('bad status');
     el.dataset.state = 'on';
     el.textContent = 'Релей активен — команды доходят до оверлея в OBS.';
@@ -695,7 +697,8 @@ function twitchServerAvailable() {
 
 async function twitchFetch(path, options) {
   if (!twitchServerAvailable()) throw new Error('Страница открыта не через server.py');
-  const res = await fetch(path, options);
+  const url = window.TCWithRoom ? window.TCWithRoom(path) : path;
+  const res = await fetch(url, options);
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     try {
@@ -705,6 +708,25 @@ async function twitchFetch(path, options) {
     throw new Error(msg);
   }
   return res.json();
+}
+
+// Комната: показываем в UI, добавляем ?room= в адрес, обновляем ссылки на страницу зрителя/превью
+function applyRoomUi() {
+  const room = window.TC_ROOM || 'default';
+  try {
+    const u = new URL(location.href);
+    if (u.searchParams.get('room') !== room) {
+      u.searchParams.set('room', room);
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    }
+  } catch { /* ignore */ }
+  $$('a[href^="viewer.html"]').forEach((a) => {
+    a.href = `viewer.html?room=${encodeURIComponent(room)}`;
+  });
+  const preview = $('#overlay-preview');
+  if (preview) preview.src = `overlay.html?preview=1&room=${encodeURIComponent(room)}`;
+  const roomEl = $('#room-code');
+  if (roomEl) roomEl.textContent = room;
 }
 
 // Возврат после Twitch OAuth (Implicit Flow): в адресе #access_token=...&state=...
@@ -723,12 +745,12 @@ async function handleOAuthHash() {
   }
   if (oauthState.startsWith('v_')) {
     try {
-      await twitchFetch('api/viewer/oauth', {
+      const res = await twitchFetch('api/viewer/oauth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ access_token: token, state: oauthState }),
       });
-      location.replace('viewer.html');
+      location.replace((res && res.redirect) || 'viewer.html');
     } catch (e) {
       toast('Вход зрителя не удался: ' + e.message);
       setTab('twitch');
@@ -1027,7 +1049,8 @@ function startTwitchEventsPolling() {
   const loop = async () => {
     while (true) {
       try {
-        const res = await fetch(`api/twitch/events?since=${since}`, { cache: 'no-store' });
+        const evUrl = window.TCWithRoom ? window.TCWithRoom(`api/twitch/events?since=${since}`) : `api/twitch/events?since=${since}`;
+        const res = await fetch(evUrl, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (typeof data.seq === 'number') since = data.seq;
