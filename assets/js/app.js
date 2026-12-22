@@ -103,10 +103,40 @@ async function init() {
     toast('Не удалось открыть хранилище карточек');
   }
   state.cards.sort((a, b) => b.createdAt - a.createdAt);
+  await syncCardsWithServer();
 
   renderFilters();
   renderCollection();
   renderOverlayPanel();
+}
+
+// Коллекция хранится и на сервере (rooms/<room>/cards): переживает передеплой и смену браузера.
+// Локальные (ещё не загруженные на сервер) карточки догружаются автоматически.
+async function syncCardsWithServer() {
+  if (!twitchServerAvailable()) return;
+  try {
+    const data = await twitchFetch('api/cards');
+    const serverCards = Array.isArray(data.cards) ? data.cards : [];
+    const serverIds = new Set(serverCards.map((c) => c.id));
+    const localOnly = state.cards.filter((c) => !serverIds.has(c.id) && String(c.image || '').startsWith('data:'));
+    let server = serverCards;
+    if (localOnly.length) {
+      try {
+        const res = await twitchFetch('api/cards', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cards: localOnly.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt })),
+          }),
+        });
+        if (Array.isArray(res.cards)) server = res.cards;
+      } catch { /* оффлайн — останутся локальные */ }
+    }
+    const byId = new Map();
+    server.forEach((c) => byId.set(c.id, c));
+    state.cards.forEach((c) => { if (!byId.has(c.id)) byId.set(c.id, c); });
+    state.cards = Array.from(byId.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  } catch { /* сервер недоступен — работаем с локальными */ }
 }
 
 function bindTabs() {
@@ -271,6 +301,11 @@ function bindCollection() {
     } else if (btn.dataset.action === 'delete') {
       try {
         await deleteCard(card.id);
+        twitchFetch('api/cards/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: card.id }),
+        }).catch(() => {});
         state.cards = state.cards.filter((c) => c.id !== card.id);
         renderFilters();
         renderCollection();
@@ -503,6 +538,16 @@ async function commitQueue() {
     }));
 
     await addCards(cards);
+    // сохраняем коллекцию на сервере (переживает передеплой и смену браузера)
+    try {
+      await twitchFetch('api/cards', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cards: cards.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt })),
+        }),
+      });
+    } catch { /* сервер недоступен — останется локально и догрузится позже */ }
     state.cards = [...cards, ...state.cards].sort((a, b) => b.createdAt - a.createdAt);
     state.queue = failed;
 

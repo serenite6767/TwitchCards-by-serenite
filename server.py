@@ -160,9 +160,16 @@ class Room:
         self.sessions_file = os.path.join(self.dir, 'viewer_sessions.json')
         self.drops_file = os.path.join(self.dir, 'viewer_drops.json')
         self.packs_file = os.path.join(self.dir, 'viewer_packs.json')
+        self.cards_file = os.path.join(self.dir, 'cards.json')
+        self.cards_img_dir = os.path.join(self.dir, 'card_images')
+        try:
+            os.makedirs(self.cards_img_dir, exist_ok=True)
+        except OSError:
+            pass
         self.sessions = _load_json(self.sessions_file, {})
         self.drops = _load_json(self.drops_file, [])
         self.packs = _load_json(self.packs_file, {})
+        self.cards = _load_json(self.cards_file, [])
         self.login_codes = {}
         self.chat_cooldowns = {}
         self.chat_connected = False
@@ -261,6 +268,89 @@ class Room:
                 self.packs[key] = cur - 1
             _save_json(self.packs_file, self.packs)
             return True
+
+    # ----- Коллекция карточек стримера (хранится на сервере, переживает передеплой) -----
+
+    def save_card(self, card):
+        import base64
+        cid = re.sub(r'[^A-Za-z0-9_-]', '', str((card or {}).get('id') or ''))[:64]
+        if not cid:
+            return None
+        name = str(card.get('name') or 'Без названия')[:120]
+        rarity = str(card.get('rarity') or 'gray')
+        if rarity not in ('gray', 'blue', 'purple', 'yellow'):
+            rarity = 'gray'
+        image = str(card.get('image') or '')
+        ext = 'webp'
+        raw = b''
+        if image.startswith('data:') and ',' in image:
+            header, b64 = image.split(',', 1)
+            if 'image/png' in header:
+                ext = 'png'
+            elif 'image/jpeg' in header or 'image/jpg' in header:
+                ext = 'jpg'
+            try:
+                raw = base64.b64decode(b64)
+            except Exception:
+                raw = b''
+        try:
+            created = int(card.get('createdAt') or int(time.time() * 1000))
+        except (TypeError, ValueError):
+            created = int(time.time() * 1000)
+        with self.state_lock:
+            if raw:
+                try:
+                    with open(os.path.join(self.cards_img_dir, '%s.%s' % (cid, ext)), 'wb') as f:
+                        f.write(raw)
+                except OSError:
+                    pass
+            entry = {'id': cid, 'name': name, 'rarity': rarity, 'ext': ext, 'createdAt': created}
+            self.cards = [c for c in self.cards if c.get('id') != cid]
+            self.cards.append(entry)
+            _save_json(self.cards_file, self.cards)
+        return entry
+
+    def delete_card(self, cid):
+        cid = re.sub(r'[^A-Za-z0-9_-]', '', str(cid or ''))[:64]
+        if not cid:
+            return
+        with self.state_lock:
+            self.cards = [c for c in self.cards if c.get('id') != cid]
+            _save_json(self.cards_file, self.cards)
+        for ext in ('webp', 'png', 'jpg'):
+            try:
+                os.remove(os.path.join(self.cards_img_dir, '%s.%s' % (cid, ext)))
+            except OSError:
+                pass
+
+    def cards_public(self):
+        out = []
+        with self.state_lock:
+            items = list(self.cards)
+        for c in sorted(items, key=lambda x: x.get('createdAt') or 0, reverse=True):
+            out.append({
+                'id': c.get('id'),
+                'name': c.get('name') or 'Без названия',
+                'rarity': c.get('rarity') or 'gray',
+                'createdAt': c.get('createdAt') or 0,
+                'image': '/api/card-image?room=%s&id=%s' % (self.id, c.get('id')),
+            })
+        return out
+
+    def card_image(self, cid):
+        cid = re.sub(r'[^A-Za-z0-9_-]', '', str(cid or ''))[:64]
+        if not cid:
+            return None, None
+        with self.state_lock:
+            entry = next((c for c in self.cards if c.get('id') == cid), None)
+        if not entry:
+            return None, None
+        ext = entry.get('ext') or 'webp'
+        path = os.path.join(self.cards_img_dir, '%s.%s' % (cid, ext))
+        if not os.path.isfile(path):
+            return None, None
+        mime = {'webp': 'image/webp', 'png': 'image/png', 'jpg': 'image/jpeg'}.get(ext, 'application/octet-stream')
+        return path, mime
 
     def status(self):
         st = self.twitch.public_status()
@@ -635,6 +725,32 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._redirect('/?room=%s#twitch' % room.id)
             return
+        if parsed.path == '/api/cards':
+            room = self._room(parsed)
+            self._json(200, {'cards': room.cards_public()})
+            return
+        if parsed.path == '/api/card-image':
+            room = self._room(parsed)
+            qs = parse_qs(parsed.query)
+            path, mime = room.card_image((qs.get('id') or [''])[0])
+            if not path:
+                self.send_error(404)
+                return
+            try:
+                with open(path, 'rb') as f:
+                    data = f.read()
+            except OSError:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', mime)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+            return
         if parsed.path == '/':
             self.path = '/index.html'
         super().do_GET()
@@ -809,6 +925,31 @@ class Handler(SimpleHTTPRequestHandler):
                 'ts': int(time.time()),
             })
             self._json(200, {'ok': True})
+            return
+        if parsed.path == '/api/cards':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            cards = (data or {}).get('cards') or []
+            if not isinstance(cards, list):
+                self._json(400, {'error': 'need cards list'})
+                return
+            saved = 0
+            for c in cards[:500]:
+                if isinstance(c, dict) and room.save_card(c):
+                    saved += 1
+            self._json(200, {'ok': True, 'saved': saved, 'cards': room.cards_public()})
+            return
+        if parsed.path == '/api/cards/delete':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            room.delete_card((data or {}).get('id'))
+            self._json(200, {'ok': True, 'cards': room.cards_public()})
             return
         if parsed.path == '/api/packs/gift':
             try:
