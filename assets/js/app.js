@@ -150,7 +150,11 @@ function bindTabs() {
 }
 
 function setTab(name) {
-  $$('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.tab === name));
+  $$('.tab').forEach((t) => {
+    const active = t.dataset.tab === name;
+    t.classList.toggle('is-active', active);
+    t.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
   $$('.panel').forEach((p) => p.classList.toggle('is-active', p.id === `panel-${name}`));
   try { history.replaceState(null, '', `#${name}`); } catch { /* file:// в некоторых браузерах */ }
   if (name === 'overlay') updateRelayStatus();
@@ -905,6 +909,8 @@ function applyRoomUi() {
   if (preview) preview.src = `overlay.html?preview=1&room=${encodeURIComponent(room)}`;
   const roomEl = $('#room-code');
   if (roomEl) roomEl.textContent = room;
+  const roomTop = $('#room-code-top');
+  if (roomTop) roomTop.textContent = room;
 }
 
 // Возврат после Twitch OAuth (Implicit Flow): в адресе #access_token=...&state=...

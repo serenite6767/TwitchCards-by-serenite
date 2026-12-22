@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 140" width="520" height="140" role="img" aria-label="TwitchCards">
+  <defs>
+    <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e6d6ff"/>
+      <stop offset="0.45" stop-color="#b98cff"/>
+      <stop offset="1" stop-color="#7c4dff"/>
+    </linearGradient>
+    <linearGradient id="pg2" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#8f5bff"/>
+      <stop offset="1" stop-color="#d9c4ff"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9c4ff"/>
+      <stop offset="1" stop-color="#8f5bff"/>
+    </linearGradient>
+  </defs>
+  <rect width="520" height="140" fill="#0b0b10"/>
+  <g transform="translate(82 70)">
+    <g transform="rotate(-17) translate(-22 -2)">
+      <rect x="-24" y="-37" width="48" height="68" rx="9" fill="#171320" stroke="url(#pg2)" stroke-width="5"/>
+    </g>
+    <g transform="rotate(-8) translate(-11 0)">
+      <rect x="-24" y="-37" width="48" height="70" rx="9" fill="#1c1728" stroke="url(#pg2)" stroke-width="5.4"/>
+    </g>
+    <g transform="rotate(5) translate(9 0)">
+      <rect x="-24" y="-37" width="48" height="74" rx="9" fill="#231a36" stroke="url(#pg)" stroke-width="5.6"/>
+      <path d="M-14 -21h26a4.4 4.4 0 0 1 4.4 4.4v13a4.4 4.4 0 0 1-4.4 4.4h-9.2L-7 8.2V.8h-7A4.4 4.4 0 0 1-18.4 -3.6v-13A4.4 4.4 0 0 1-14 -21z" fill="none" stroke="#efe6ff" stroke-width="3.8" stroke-linejoin="round"/>
+      <rect x="-3.4" y="-12.4" width="4.2" height="10" rx="2.1" fill="#efe6ff"/>
+      <rect x="7" y="-12.4" width="4.2" height="10" rx="2.1" fill="#efe6ff"/>
+    </g>
+    <path d="M-59 20c-2 9 20 15 55 7 37-9 66-24 59-35" fill="none" stroke="url(#pg)" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M-46 -26l2.6 6.5 6.5 2.6-6.5 2.6L-46 -7.8l-2.6-6.5-6.5-2.6 6.5-2.6z" fill="url(#pg)"/>
+    <path d="M48 9l2.2 5.2 5.2 2.2-5.2 2.2L48 23.8l-2.2-5.2-5.2-2.2 5.2-2.2z" fill="url(#pg)"/>
+  </g>
+  <text x="170" y="92" font-family="Arial Black, Arial, Segoe UI, sans-serif" font-size="62" font-weight="900" letter-spacing="-1">
+    <tspan fill="#f4f3f8">Twitch</tspan><tspan fill="url(#word)">Cards</tspan>
+  </text>
+</svg>

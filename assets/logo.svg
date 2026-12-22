@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="TwitchCards">
+  <defs>
+    <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e6d6ff"/>
+      <stop offset="0.45" stop-color="#b98cff"/>
+      <stop offset="1" stop-color="#7c4dff"/>
+    </linearGradient>
+    <linearGradient id="pg2" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#8f5bff"/>
+      <stop offset="1" stop-color="#d9c4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="16" fill="#0d0e11" stroke="#2b2836"/>
+  <g transform="translate(32 33)">
+    <!-- задние карты -->
+    <g transform="rotate(-17) translate(-10 -1)">
+      <rect x="-11" y="-17" width="22" height="31" rx="4" fill="#171320" stroke="url(#pg2)" stroke-width="2.4"/>
+    </g>
+    <g transform="rotate(-8) translate(-5 0)">
+      <rect x="-11" y="-17" width="22" height="32" rx="4" fill="#1c1728" stroke="url(#pg2)" stroke-width="2.5"/>
+    </g>
+    <!-- передняя карта -->
+    <g transform="rotate(5) translate(4 0)">
+      <rect x="-11" y="-17" width="22" height="34" rx="4" fill="#231a36" stroke="url(#pg)" stroke-width="2.6"/>
+      <path d="M-6.5 -9.5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-4.2L-3 3.8V.5h-3.5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z" fill="none" stroke="#efe6ff" stroke-width="1.8" stroke-linejoin="round"/>
+      <rect x="-1.6" y="-5.6" width="2" height="4.6" rx="1" fill="#efe6ff"/>
+      <rect x="3.2" y="-5.6" width="2" height="4.6" rx="1" fill="#efe6ff"/>
+    </g>
+    <!-- орбита -->
+    <path d="M-27 9c-1 4 9 7 25 3 17-4 30-11 27-16" fill="none" stroke="url(#pg)" stroke-width="2.6" stroke-linecap="round"/>
+    <!-- звёздочки -->
+    <path d="M-21 -12l1.2 3 3 1.2-3 1.2-1.2 3-1.2-3-3-1.2 3-1.2z" fill="url(#pg)"/>
+    <path d="M22 4l1 2.4 2.4 1-2.4 1-1 2.4-1-2.4-2.4-1 2.4-1z" fill="url(#pg)"/>
+  </g>
+</svg>
