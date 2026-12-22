@@ -605,7 +605,7 @@ img { display: block; max-width: 100%; }
 /* ===== Оверлей-панель ===== */
 .overlay-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
   gap: 18px;
   align-items: start;
 }
@@ -625,6 +625,72 @@ img { display: block; max-width: 100%; }
   margin: 24px 0 10px;
 }
 .glass h2:first-child { margin-top: 0; }
+
+/* Карточки-секции вкладки «Оверлей» */
+.ov-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.ov-side { min-width: 0; }
+.ov-sticky { position: sticky; top: 92px; }
+
+.ov-section { padding: 18px 20px; }
+.ov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.glass .ov-head h2 { margin: 0; }
+.ov-head + .fields, .ov-head + .copy-row, .ov-head + .preview-frame { margin-top: 0; }
+
+.ov-subhead {
+  margin: 16px 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ov-tag {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #d9c4ff;
+  background: rgba(173, 107, 255, .12);
+  border: 1px solid rgba(173, 107, 255, .32);
+  white-space: nowrap;
+}
+.ov-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: #7fd39b;
+}
+.ov-live i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7fd39b;
+  box-shadow: 0 0 10px #7fd39b;
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+@keyframes livePulse { 50% { opacity: .35; } }
+
+.fields.chances-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ov-section .field-actions { margin-top: 14px; }
+.ov-section .muted.small { margin-top: 0; }
+
+.copy-row { flex-wrap: nowrap; min-width: 0; }
 
 .copy-row {
   display: flex;
@@ -672,7 +738,7 @@ img { display: block; max-width: 100%; }
 
 .preview-frame {
   position: relative;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 16 / 9;
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -734,6 +800,10 @@ img { display: block; max-width: 100%; }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 
 /* ===== Адаптив ===== */
+@media (max-width: 1000px) {
+  .overlay-grid { grid-template-columns: 1fr; }
+  .ov-sticky { position: static; }
+}
 @media (max-width: 900px) {
   .overlay-grid { grid-template-columns: 1fr; }
 }
@@ -746,6 +816,10 @@ img { display: block; max-width: 100%; }
 }
 @media (max-width: 640px) {
   .card-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+  .ov-section { padding: 16px; }
+  .fields.chances-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .copy-row { flex-wrap: wrap; }
+  .copy-row code { flex: 1 1 100%; }
   .qitem { grid-template-columns: 40px minmax(0, 1fr) 30px; }
   .qthumb { width: 40px; height: 50px; }
   .qitem .qrarity { grid-column: 1 / -1; }

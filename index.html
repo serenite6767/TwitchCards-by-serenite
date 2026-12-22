@@ -125,88 +125,105 @@
       </div>
 
       <div class="overlay-grid">
-        <div class="glass">
-          <h2>Ссылка для OBS</h2>
-          <div class="copy-row">
-            <code id="overlay-url">overlay.html</code>
-            <button class="btn" type="button" id="copy-url">Копировать</button>
-          </div>
-          <p class="muted small">В OBS: Источники → «+» → Browser Source → ширина 1920, высота 1080, вставить ссылку.</p>
-          <p class="relay-status" id="relay-status"></p>
-
-          <h2>Настройки показа</h2>
-          <div class="fields">
-            <label class="field">
-              <span>Длительность показа, сек</span>
-              <input type="number" id="setting-duration" min="1" max="30" step="1" value="6">
-            </label>
-            <label class="field">
-              <span>Позиция на экране</span>
-              <select id="setting-pos">
-                <option value="center">По центру</option>
-                <option value="right">Справа</option>
-                <option value="left">Слева</option>
-              </select>
-            </label>
+        <div class="ov-col">
+          <div class="glass ov-section">
+            <div class="ov-head">
+              <h2>Ссылка для OBS</h2>
+            </div>
+            <div class="copy-row">
+              <code id="overlay-url">overlay.html</code>
+              <button class="btn" type="button" id="copy-url">Копировать</button>
+            </div>
+            <p class="muted small">В OBS: Источники → «+» → Browser Source → ширина 1920, высота 1080, вставить ссылку.</p>
+            <p class="relay-status" id="relay-status"></p>
           </div>
 
-          <h2>Вид карточки на оверлее</h2>
-          <div class="fields">
-            <label class="field"><span>Анимация появления</span>
-              <select id="ov-anim">
-                <option value="pop">Всплытие (по умолчанию)</option>
-                <option value="slide">Выезд сбоку</option>
-                <option value="flip">Переворот</option>
-                <option value="zoom">Приближение</option>
-                <option value="fade">Плавное появление</option>
-              </select>
-            </label>
-            <label class="field"><span>Шрифт подписи</span>
-              <select id="ov-font">
-                <option value="system">Системный</option>
-                <option value="serif">С засечками</option>
-                <option value="mono">Моноширинный</option>
-                <option value="display">Жирный (Impact)</option>
-              </select>
-            </label>
-            <label class="field"><span>Тень, мм (0–30)</span>
-              <input type="number" id="ov-shadow" min="0" max="30" step="0.5" value="7">
-            </label>
-          </div>
-          <div class="field-actions">
-            <button class="btn" type="button" id="ov-apply">Применить вид</button>
-            <span class="muted small">применяется к оверлею и превью сразу</span>
+          <div class="glass ov-section">
+            <div class="ov-head"><h2>Настройки показа</h2></div>
+            <div class="fields">
+              <label class="field">
+                <span>Длительность показа, сек</span>
+                <input type="number" id="setting-duration" min="1" max="30" step="1" value="6">
+              </label>
+              <label class="field">
+                <span>Позиция на экране</span>
+                <select id="setting-pos">
+                  <option value="center">По центру</option>
+                  <option value="right">Справа</option>
+                  <option value="left">Слева</option>
+                </select>
+              </label>
+            </div>
+            <div class="ov-subhead">Вид карточки на оверлее</div>
+            <div class="fields">
+              <label class="field"><span>Анимация появления</span>
+                <select id="ov-anim">
+                  <option value="pop">Всплытие (по умолчанию)</option>
+                  <option value="slide">Выезд сбоку</option>
+                  <option value="flip">Переворот</option>
+                  <option value="zoom">Приближение</option>
+                  <option value="fade">Плавное появление</option>
+                </select>
+              </label>
+              <label class="field"><span>Шрифт подписи</span>
+                <select id="ov-font">
+                  <option value="system">Системный</option>
+                  <option value="serif">С засечками</option>
+                  <option value="mono">Моноширинный</option>
+                  <option value="display">Жирный (Impact)</option>
+                </select>
+              </label>
+              <label class="field"><span>Тень, мм (0–30)</span>
+                <input type="number" id="ov-shadow" min="0" max="30" step="0.5" value="7">
+              </label>
+            </div>
+            <div class="field-actions">
+              <button class="btn" type="button" id="ov-apply">Применить вид</button>
+              <span class="muted small">применяется к оверлею и превью сразу</span>
+            </div>
           </div>
 
-          <h2>Шансы редкостей (для пачек и карточек)</h2>
-          <div class="fields">
-            <label class="field"><span>Обычная, %</span><input id="chance-gray" type="number" min="0" max="100" step="1" value="70"></label>
-            <label class="field"><span>Редкая, %</span><input id="chance-blue" type="number" min="0" max="100" step="1" value="20"></label>
-            <label class="field"><span>Эпическая, %</span><input id="chance-purple" type="number" min="0" max="100" step="1" value="8"></label>
-            <label class="field"><span>Легендарная, %</span><input id="chance-yellow" type="number" min="0" max="100" step="1" value="2"></label>
-          </div>
-          <div class="field-actions">
-            <button class="btn" type="button" id="chances-save">Сохранить шансы</button>
-            <span class="muted small">проценты 0–100; доли считаются от суммы автоматически; используются сервером при выдаче пачек и карточек</span>
+          <div class="glass ov-section">
+            <div class="ov-head">
+              <h2>Шансы редкостей</h2>
+              <span class="ov-tag">пачки и карточки</span>
+            </div>
+            <div class="fields chances-grid">
+              <label class="field"><span>Обычная, %</span><input id="chance-gray" type="number" min="0" max="100" step="1" value="70"></label>
+              <label class="field"><span>Редкая, %</span><input id="chance-blue" type="number" min="0" max="100" step="1" value="20"></label>
+              <label class="field"><span>Эпическая, %</span><input id="chance-purple" type="number" min="0" max="100" step="1" value="8"></label>
+              <label class="field"><span>Легендарная, %</span><input id="chance-yellow" type="number" min="0" max="100" step="1" value="2"></label>
+            </div>
+            <div class="field-actions">
+              <button class="btn" type="button" id="chances-save">Сохранить шансы</button>
+              <span class="muted small">проценты 0–100; доли считаются от суммы; используются сервером</span>
+            </div>
           </div>
 
-          <h2>Проверка</h2>
-          <div class="reveal-test">
-            <select id="test-card" aria-label="Карточка для показа"><option value="">Случайная карточка</option></select>
-            <div class="chips" id="test-rarity-chips" role="group" aria-label="Редкость при проверке"></div>
-            <div class="reveal-test-actions">
-              <button class="btn primary" type="button" id="test-show">Показать на оверлее</button>
-              <button class="btn ghost" type="button" id="test-hide">Скрыть</button>
+          <div class="glass ov-section">
+            <div class="ov-head"><h2>Проверка</h2></div>
+            <div class="reveal-test">
+              <select id="test-card" aria-label="Карточка для показа"><option value="">Случайная карточка</option></select>
+              <div class="chips" id="test-rarity-chips" role="group" aria-label="Редкость при проверке"></div>
+              <div class="reveal-test-actions">
+                <button class="btn primary" type="button" id="test-show">Показать на оверлее</button>
+                <button class="btn ghost" type="button" id="test-hide">Скрыть</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="glass preview">
-          <h2>Превью оверлея</h2>
-          <div class="preview-frame">
-            <iframe id="overlay-preview" src="overlay.html?preview=1" title="Превью оверлея"></iframe>
+        <div class="ov-side">
+          <div class="glass preview ov-sticky">
+            <div class="ov-head">
+              <h2>Превью оверлея</h2>
+              <span class="ov-live"><i></i>live</span>
+            </div>
+            <div class="preview-frame">
+              <iframe id="overlay-preview" src="overlay.html?preview=1" title="Превью оверлея"></iframe>
+            </div>
+            <p class="muted small">Это тот же overlay.html, что и в OBS. Показ карточек и пачек виден здесь мгновенно.</p>
           </div>
-          <p class="muted small">Это тот же overlay.html, что и в OBS. Если вкладка OBS-оверлея открыта, карточка появится и там.</p>
         </div>
       </div>
     </section>
