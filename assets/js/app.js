@@ -774,7 +774,7 @@ function renderTwitchStatus(status) {
   }
   if (status.last_error) {
     el.dataset.state = 'off';
-    el.textContent += ` · Ошибка: ${status.last_error}`;
+    el.textContent += ` · ${status.last_error}`;
   }
 }
 

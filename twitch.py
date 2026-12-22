@@ -363,10 +363,20 @@ class TwitchIntegration:
             user_id = self.config.get('user_id', '')
         if not user_id:
             raise RuntimeError('Twitch ещё не подключён')
-        data = self._api('GET', '/channel_points/custom_rewards', query={
-            'broadcaster_id': user_id,
-            'only_manageable_rewards': 'true',
-        })
+        try:
+            data = self._api('GET', '/channel_points/custom_rewards', query={
+                'broadcaster_id': user_id,
+                'only_manageable_rewards': 'true',
+            })
+        except RuntimeError as exc:
+            text = str(exc)
+            if '403' in text and ('affiliate' in text.lower() or 'partner' in text.lower()):
+                raise RuntimeError(
+                    'награды за баллы недоступны — канал должен быть партнёром или аффилиатом Twitch. '
+                    'Это не мешает работе: вход зрителей и выдача карточек по команде в чате (!карта) '
+                    'работают без наград — настройте блок «Чат Twitch» ниже.'
+                )
+            raise
         rewards = []
         for r in (data.get('data') or []):
             rewards.append({
