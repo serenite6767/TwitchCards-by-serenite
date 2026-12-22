@@ -449,8 +449,28 @@ body.ov[data-anim="fade"]  .reveal.is-in .reveal-card { animation: cardFade .5s 
   100% { opacity: 0; transform: translate(-50%, -50%) scale(1.4); }
 }
 
-/* ===== Рубашки карточек (оборот при перевороте) ===== */
-.reveal-card { transform-style: preserve-3d; }
+/* ===== Рубашки карточек (оборот при перевороте) =====
+   ВАЖНО: у .reveal-card убираем overflow: hidden — иначе браузер «сплющивает» 3D
+   (transform-style: preserve-3d игнорируется) и оборот не виден. Лицевая сторона — в .reveal-front. */
+.reveal-card {
+  overflow: visible;
+  transform-style: preserve-3d;
+}
+.reveal-front {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #101216;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.reveal-front img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .reveal-card img, .reveal-shine { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 
 .reveal-back {

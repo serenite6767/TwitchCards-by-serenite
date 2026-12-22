@@ -213,14 +213,17 @@ function showCard(card, durationSec) {
 
   const cardEl = document.createElement('div');
   cardEl.className = 'reveal-card';
+  const front = document.createElement('div');
+  front.className = 'reveal-front';
   const img = document.createElement('img');
   img.alt = '';
   img.src = card.image;
   const shine = document.createElement('div');
   shine.className = 'reveal-shine';
+  front.append(img, shine);
   const back = document.createElement('div');
   back.className = 'reveal-back';
-  cardEl.append(img, shine, back);
+  cardEl.append(front, back);
 
   const label = document.createElement('div');
   label.className = 'reveal-label';

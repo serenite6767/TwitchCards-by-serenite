@@ -807,6 +807,14 @@ function bindOverlayPanel() {
 
   const ovApply = $('#ov-apply');
   if (ovApply) {
+    const backSelect = $('#ov-back');
+    if (backSelect) {
+      // выбор рубашки сразу включает анимацию «Переворот», чтобы она была видна
+      backSelect.addEventListener('change', () => {
+        const animSelect = $('#ov-anim');
+        if (animSelect && animSelect.value !== 'flip') animSelect.value = 'flip';
+      });
+    }
     ovApply.addEventListener('click', () => {
       const overlay = {
         anim: $('#ov-anim').value || 'pop',
@@ -817,7 +825,9 @@ function bindOverlayPanel() {
       const settings = saveSettings({ overlay });
       $('#overlay-url').textContent = overlayUrl();
       sendToOverlays({ type: 'settings', settings });
-      toast('Вид карточки на оверлее обновлён');
+      toast(overlay.anim === 'flip'
+        ? 'Вид карточки обновлён'
+        : 'Вид применён. Рубашка видна при анимации «Переворот» — выберите её, чтобы увидеть');
     });
   }
 
