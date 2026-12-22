@@ -879,6 +879,7 @@ async function renderTwitchPanel() {
     $('#chat-cooldown').value = (status.chat_cooldown === undefined || status.chat_cooldown === null) ? 60 : status.chat_cooldown;
     $('#chat-enabled').checked = status.chat_enabled !== false;
     $('#chatbot-announce').checked = status.chat_announce_enabled !== false;
+    $('#chatbot-replies').checked = status.chat_bot_replies !== false;
     renderRewards(status.rewards || [], status.reward_id);
     renderTwitchStatus(status);
     renderChatStatus(status);
@@ -968,10 +969,11 @@ function drawCardFor(userName, opts = {}) {
   toast(`«${name}» выбивает «${card.name}»`);
   // Объявление в чат Twitch (если подключён бот и включены объявления)
   const rarityLabel = (RARITIES[card.rarity] || RARITIES.gray).label;
+  const mention = opts.userLogin ? `@${opts.userLogin}` : name;
   twitchFetch('api/chat/announce', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: `${name} выбивает карточку «${card.name}» · ${rarityLabel}` }),
+    body: JSON.stringify({ text: `${mention} выбивает карточку «${card.name}» · ${rarityLabel}` }),
   }).catch(() => { /* бот не критичен */ });
   if (opts.redemptionId) {
     twitchFetch('api/twitch/fulfill', {
@@ -1245,6 +1247,20 @@ function bindTwitch() {
       });
       state.twitch.status = status;
       toast(e.target.checked ? 'Объявления в чате включены' : 'Объявления в чате выключены');
+    } catch (err) {
+      toast('Ошибка: ' + err.message);
+    }
+  });
+
+  $('#chatbot-replies').addEventListener('change', async (e) => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_bot_replies: e.target.checked }),
+      });
+      state.twitch.status = status;
+      toast(e.target.checked ? 'Ответы бота на команды включены' : 'Ответы бота на команды выключены');
     } catch (err) {
       toast('Ошибка: ' + err.message);
     }

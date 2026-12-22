@@ -162,10 +162,30 @@ def chat_on_status(connected, info):
     CHAT_INFO = info
 
 
+def bot_reply(text):
+    """Ответ бота в чат (если бот подключён и ответы включены)."""
+    try:
+        with TWITCH.lock:
+            replies_on = bool(TWITCH.config.get('chat_bot_replies', True))
+        if replies_on:
+            CHAT_BOT.send(text)
+    except Exception:
+        pass
+
+
+def viewer_page_url():
+    if PUBLIC_URL:
+        return PUBLIC_URL + '/viewer.html'
+    return 'http://localhost:%d/viewer.html' % PORT
+
+
 def handle_chat_message(msg):
     text = (msg.get('text') or '').strip()
     if not text:
         return
+    login = msg.get('login') or ''
+    name = msg.get('name') or login or 'Зритель'
+    mention = '@' + login if login else name
     # 1) Вход зрителя: сообщение с кодом из viewer.html
     tokens = [t.strip('.,!?;:()').upper() for t in text.split()]
     with STATE_LOCK:
@@ -174,33 +194,54 @@ def handle_chat_message(msg):
             entry = LOGIN_CODES.get(token)
             if entry and not entry.get('user'):
                 entry['user'] = {
-                    'id': msg.get('user_id') or msg.get('login') or '',
-                    'login': msg.get('login') or '',
-                    'name': msg.get('name') or msg.get('login') or '',
+                    'id': msg.get('user_id') or login or '',
+                    'login': login,
+                    'name': name,
                 }
+                bot_reply('%s, вход подтверждён — твои карточки: %s' % (mention, viewer_page_url()))
                 return
-    # 2) Команда выдачи карточки (например, !карта)
+    low = text.lower()
+    words = low.split()
+    first = words[0].rstrip('.,!?;:()') if words else ''
     with TWITCH.lock:
         command = (TWITCH.config.get('chat_command') or '').strip().lower()
         cooldown = int(TWITCH.config.get('chat_cooldown') or 0)
         enabled = bool(TWITCH.config.get('chat_enabled', True))
+    # 2) Команды-справка — бот отвечает всем
+    if first in ('!помощь', '!help', '!команды', '!хелп'):
+        parts = []
+        if enabled and command:
+            parts.append('%s — выбить карточку' % command)
+        parts.append('!мои — мои карточки (%s)' % viewer_page_url())
+        parts.append('!помощь — эта справка')
+        bot_reply('%s, команды: %s' % (mention, '; '.join(parts)))
+        return
+    if first in ('!мои', '!карточки', '!cards', '!коллекция'):
+        bot_reply('%s, мои карточки (вход через Twitch): %s' % (mention, viewer_page_url()))
+        return
+    # 3) Команда выдачи карточки (например, !карта)
     if not enabled or not command:
         return
-    low = text.lower()
     if low == command or low.startswith(command + ' '):
-        key = msg.get('user_id') or msg.get('login') or 'anon'
+        key = msg.get('user_id') or login or 'anon'
         now = time.time()
+        wait = 0
         with STATE_LOCK:
-            if now - CHAT_COOLDOWNS.get(key, 0) < cooldown:
-                return
-            CHAT_COOLDOWNS[key] = now
+            last = CHAT_COOLDOWNS.get(key, 0)
+            if now - last < cooldown:
+                wait = int(cooldown - (now - last)) + 1
+            else:
+                CHAT_COOLDOWNS[key] = now
+        if wait:
+            bot_reply('%s, карточку можно тянуть раз в %d сек — подожди ещё %d сек.' % (mention, cooldown, wait))
+            return
         TWITCH_EVENTS.publish({
             'type': 'chat-draw',
             'redemption': {
                 'redemption_id': None,
                 'user_id': msg.get('user_id') or '',
-                'user_login': msg.get('login') or '',
-                'user_name': msg.get('name') or msg.get('login') or 'Зритель',
+                'user_login': login,
+                'user_name': name,
                 'reward_title': command,
                 'redeemed_at': '',
             },

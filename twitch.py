@@ -46,7 +46,7 @@ class TwitchIntegration:
             'reward_id': '', 'reward_title': '', 'enabled': True,
             'channel_login': '', 'chat_command': '!карта', 'chat_cooldown': 60, 'chat_enabled': True,
             'chat_access_token': '', 'chat_bot_login': '', 'chat_bot_name': '',
-            'chat_bot_enabled': True, 'chat_announce_enabled': True,
+            'chat_bot_enabled': True, 'chat_announce_enabled': True, 'chat_bot_replies': True,
         }
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
@@ -99,6 +99,8 @@ class TwitchIntegration:
                     self.config['chat_enabled'] = bool(patch.get('chat_enabled'))
                 if 'chat_announce_enabled' in patch:
                     self.config['chat_announce_enabled'] = bool(patch.get('chat_announce_enabled'))
+                if 'chat_bot_replies' in patch:
+                    self.config['chat_bot_replies'] = bool(patch.get('chat_bot_replies'))
                 if 'chat_bot_enabled' in patch:
                     self.config['chat_bot_enabled'] = bool(patch.get('chat_bot_enabled'))
             self._save()
@@ -564,6 +566,7 @@ class TwitchIntegration:
                 'chat_bot_name': c.get('chat_bot_name', ''),
                 'chat_bot_enabled': bool(c.get('chat_bot_enabled', True)),
                 'chat_announce_enabled': bool(c.get('chat_announce_enabled', True)),
+                'chat_bot_replies': bool(c.get('chat_bot_replies', True)),
                 'redirect_uri': self.redirect_uri,
                 'last_error': self.last_error,
                 'rewards': self.rewards_cache,

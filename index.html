@@ -239,12 +239,13 @@
       </div>
 
       <div class="glass" style="margin-top:18px">
-        <h2>Бот для чата — объявления о выпадениях</h2>
-        <p class="muted small">Подключите аккаунт Twitch (можно основной или отдельный аккаунт-бот) — бот будет писать в чат, кто какую карточку выбил. Нужен только Client ID из блока 1, Client Secret не нужен. Канал для чата берётся из блока «Чат Twitch».</p>
+        <h2>Бот для чата — отвечает зрителям и пишет о выпадениях</h2>
+        <p class="muted small">Рекомендуется <strong>отдельный аккаунт-бот</strong>: создайте обычный аккаунт Twitch (например, <code>serenite_bot</code>), добавьте его модератором своего канала. Затем нажмите «Подключить бота» и войдите в Twitch под этим аккаунтом (если вы уже под своим — нажмите «Выйти» на странице Twitch и войдите как бот). Client Secret не нужен — только Client ID из блока 1; канал берётся из блока «Чат Twitch». Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает всем на команды: <code>!помощь</code>, <code>!мои</code>, а также подсказывает кулдаун по <code>!карта</code>.</p>
         <div class="field-actions">
           <button class="btn primary" type="button" id="chatbot-connect">Подключить бота</button>
           <button class="btn ghost" type="button" id="chatbot-disconnect">Отключить бота</button>
           <label class="check inline"><input type="checkbox" id="chatbot-announce" checked><span>Писать в чат о выпадениях</span></label>
+          <label class="check inline"><input type="checkbox" id="chatbot-replies" checked><span>Отвечать на команды в чате</span></label>
         </div>
         <p class="relay-status" id="chatbot-status">Бот не подключён</p>
       </div>
