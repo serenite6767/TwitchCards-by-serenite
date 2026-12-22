@@ -157,10 +157,20 @@
             <label class="field"><span>Сила тени (0–100)</span>
               <input type="range" id="ov-shadow" min="0" max="100" step="5" value="60">
             </label>
+            <label class="field"><span>Рубашка карточки (оборот)</span>
+              <select id="ov-back">
+                <option value="classic">Классика (TC)</option>
+                <option value="stars">Звёзды</option>
+                <option value="neon">Неон</option>
+                <option value="rings">Кольца</option>
+                <option value="retro">Ретро-закат</option>
+                <option value="lux">Золотой узор</option>
+              </select>
+            </label>
           </div>
           <div class="field-actions">
             <button class="btn" type="button" id="ov-apply">Применить вид</button>
-            <span class="muted small">применяется к оверлею и превью сразу</span>
+            <span class="muted small">применяется сразу; рубашка видна при анимации «Переворот» (и у карт пачки)</span>
           </div>
 
           <h2>Шансы редкостей (для пачек и карточек)</h2>

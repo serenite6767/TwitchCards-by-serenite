@@ -638,7 +638,7 @@ async function commitQueue() {
 
 function overlayStyle() {
   const settings = getSettings();
-  return Object.assign({ anim: 'pop', font: 'system', shadow: 60 }, settings.overlay || {});
+  return Object.assign({ anim: 'pop', font: 'system', shadow: 60, back: 'classic' }, settings.overlay || {});
 }
 
 function overlayUrl() {
@@ -651,6 +651,7 @@ function overlayUrl() {
   url.searchParams.set('anim', ov.anim || 'pop');
   url.searchParams.set('font', ov.font || 'system');
   url.searchParams.set('shadow', String(ov.shadow == null ? 60 : ov.shadow));
+  url.searchParams.set('back', ov.back || 'classic');
   return url.href;
 }
 
@@ -691,6 +692,8 @@ function renderOverlayPanel() {
   if (fontEl) fontEl.value = ov.font || 'system';
   const shadowEl = $('#ov-shadow');
   if (shadowEl) shadowEl.value = ov.shadow == null ? 60 : ov.shadow;
+  const backEl = $('#ov-back');
+  if (backEl) backEl.value = ov.back || 'classic';
   const chanceMap = { gray: '#chance-gray', blue: '#chance-blue', purple: '#chance-purple', yellow: '#chance-yellow' };
   Object.keys(chanceMap).forEach((key) => {
     const el = $(chanceMap[key]);
@@ -809,6 +812,7 @@ function bindOverlayPanel() {
         anim: $('#ov-anim').value || 'pop',
         font: $('#ov-font').value || 'system',
         shadow: Number($('#ov-shadow').value),
+        back: ($('#ov-back') && $('#ov-back').value) || 'classic',
       };
       const settings = saveSettings({ overlay });
       $('#overlay-url').textContent = overlayUrl();

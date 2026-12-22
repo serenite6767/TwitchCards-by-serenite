@@ -19,11 +19,13 @@ const VIS = {
   anim: params.get('anim') || (settings.overlay && settings.overlay.anim) || 'pop',
   font: params.get('font') || (settings.overlay && settings.overlay.font) || 'system',
   shadow: params.get('shadow') || (settings.overlay && settings.overlay.shadow),
+  back: params.get('back') || (settings.overlay && settings.overlay.back) || 'classic',
 };
 
 function applyVisual() {
   document.body.dataset.anim = VIS.anim || 'pop';
   document.body.dataset.font = VIS.font || 'system';
+  document.body.dataset.back = VIS.back || 'classic';
   const sh = Number(VIS.shadow);
   const alpha = Math.max(0, Math.min(1, (isNaN(sh) || VIS.shadow === undefined || VIS.shadow === null ? 60 : sh) / 100));
   document.documentElement.style.setProperty('--shadow-alpha', alpha.toFixed(2));
@@ -216,7 +218,9 @@ function showCard(card, durationSec) {
   img.src = card.image;
   const shine = document.createElement('div');
   shine.className = 'reveal-shine';
-  cardEl.append(img, shine);
+  const back = document.createElement('div');
+  back.className = 'reveal-back';
+  cardEl.append(img, shine, back);
 
   const label = document.createElement('div');
   label.className = 'reveal-label';
@@ -285,6 +289,7 @@ function handleMessage(msg) {
       if (s.overlay.anim) VIS.anim = s.overlay.anim;
       if (s.overlay.font) VIS.font = s.overlay.font;
       if (s.overlay.shadow !== undefined) VIS.shadow = s.overlay.shadow;
+      if (s.overlay.back) VIS.back = s.overlay.back;
       applyVisual();
     }
     applyPosition();
