@@ -137,8 +137,16 @@ class TwitchIntegration:
         try:
             return self._http_json(method, url, headers=headers, body=body)
         except urllib.error.HTTPError as exc:
-            if exc.code == 401 and retry and self.refresh_token():
-                return self._api(method, path, query=query, body=body, retry=False)
+            if exc.code == 401:
+                if retry and self.refresh_token():
+                    return self._api(method, path, query=query, body=body, retry=False)
+                with self.lock:
+                    has_refresh = bool(self.config.get('refresh_token'))
+                if not has_refresh:
+                    raise RuntimeError(
+                        'Токен Twitch истёк или отозван — нажмите «Подключить Twitch» заново '
+                        '(Implicit Flow не имеет refresh-токена)'
+                    )
             detail = ''
             try:
                 detail = exc.read().decode('utf-8', 'replace')[:300]
@@ -433,6 +441,7 @@ class TwitchIntegration:
                 item['is_manageable'] = bool(r.get('is_manageable'))
             rewards.append(item)
         self.rewards_cache = rewards
+        self.last_error = ''
         with self.lock:
             rid = self.config.get('reward_id', '')
             for r in rewards:

@@ -795,13 +795,16 @@ function renderTwitchStatus(status) {
   }
 }
 
-function renderRewards(rewards, selectedId) {
+function renderRewards(rewards, selectedId, errorText = '') {
   const sel = $('#twitch-reward');
   if (!sel) return;
   sel.innerHTML = '';
   const none = document.createElement('option');
   none.value = '';
-  none.textContent = rewards.length ? '— не выбрана —' : '— список пуст —';
+  none.textContent = errorText
+    ? '— ошибка загрузки наград —'
+    : (rewards.length ? '— не выбрана —' : '— список пуст —');
+  if (errorText) none.title = errorText;
   sel.appendChild(none);
   rewards.forEach((r) => {
     const opt = document.createElement('option');
@@ -887,6 +890,9 @@ async function renderTwitchPanel() {
     renderTwitchStatus(status);
     renderChatStatus(status);
     renderChatBotStatus(status);
+    if (status.connected && !(status.rewards || []).length) {
+      refreshRewards(true); // автоподтягивание списка наград после перезапуска сервера/подключения
+    }
   } catch (err) {
     renderTwitchStatus(null);
     renderChatStatus(null);
@@ -1121,7 +1127,7 @@ function bindTwitch() {
     }
   });
 
-  $('#twitch-refresh-rewards').addEventListener('click', refreshRewards);
+  $('#twitch-refresh-rewards').addEventListener('click', () => refreshRewards(false));
 
   $('#reward-create').addEventListener('click', async () => {
     try {
@@ -1314,17 +1320,21 @@ function bindTwitch() {
   }, 15000);
 }
 
-async function refreshRewards() {
+async function refreshRewards(silent = false) {
   try {
     const data = await twitchFetch('api/twitch/rewards');
     const status = state.twitch.status || {};
     const rewards = data.rewards || [];
+    if (state.twitch.status) state.twitch.status.rewards = rewards;
     renderRewards(rewards, status.reward_id);
-    toast(rewards.length
-      ? `Наград: ${rewards.length}`
-      : 'Наград нет — нажмите «Создать награду» (награда из панели Twitch не отмечается приложением автоматически)');
+    if (!silent) {
+      toast(rewards.length
+        ? `Наград: ${rewards.length}`
+        : 'Наград нет — нажмите «Создать награду» (награда из панели Twitch не отмечается приложением автоматически)');
+    }
   } catch (err) {
-    toast('Не удалось получить награды: ' + err.message);
+    renderRewards([], (state.twitch.status || {}).reward_id, err.message);
+    if (!silent) toast('Не удалось получить награды: ' + err.message);
   }
 }
 
