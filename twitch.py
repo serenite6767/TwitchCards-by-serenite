@@ -19,7 +19,7 @@ API_URL = 'https://api.twitch.tv/helix'
 SCOPES = ['channel:read:redemptions', 'channel:manage:redemptions']
 CHAT_SCOPES = ['chat:read', 'chat:edit']
 DEFAULT_CLIENT_ID = 'wqqptiiouqw7nsyp1vk9b1hl1q3uc4'
-POLL_INTERVAL = 3.0
+POLL_INTERVAL = 2.0
 
 
 class TwitchIntegration:
@@ -44,7 +44,7 @@ class TwitchIntegration:
             'client_id': DEFAULT_CLIENT_ID, 'client_secret': '',
             'access_token': '', 'refresh_token': '',
             'user_id': '', 'user_login': '', 'user_name': '',
-            'reward_id': '', 'reward_title': '', 'enabled': True,
+            'reward_id': '', 'reward_title': '', 'pack_reward_id': '', 'pack_reward_title': '', 'enabled': True,
             'channel_login': '', 'chat_command': '', 'chat_cooldown': 0, 'chat_enabled': False,
             'chat_access_token': '', 'chat_bot_login': '', 'chat_bot_name': '',
             'chat_bot_enabled': True, 'chat_announce_enabled': True, 'chat_bot_replies': True,
@@ -89,6 +89,15 @@ class TwitchIntegration:
                             title = r.get('title') or ''
                             break
                     self.config['reward_title'] = title
+                if 'pack_reward_id' in patch:
+                    prid = str(patch.get('pack_reward_id') or '').strip()
+                    self.config['pack_reward_id'] = prid
+                    ptitle = ''
+                    for r in self.rewards_cache:
+                        if r.get('id') == prid:
+                            ptitle = r.get('title') or ''
+                            break
+                    self.config['pack_reward_title'] = ptitle
                 if 'enabled' in patch:
                     self.config['enabled'] = bool(patch.get('enabled'))
                 if 'channel_login' in patch:
@@ -469,11 +478,14 @@ class TwitchIntegration:
         self.last_error = ''
         with self.lock:
             rid = self.config.get('reward_id', '')
+            prid = self.config.get('pack_reward_id', '')
             for r in rewards:
                 if r.get('id') == rid:
                     self.config['reward_title'] = r.get('title') or ''
                     self._save()
-                    break
+                if r.get('id') == prid:
+                    self.config['pack_reward_title'] = r.get('title') or ''
+                    self._save()
         return rewards
 
     def create_reward(self, title, cost, prompt_text=''):
@@ -544,6 +556,21 @@ class TwitchIntegration:
                 self.config['reward_id'] = pick.get('id') or ''
                 self.config['reward_title'] = pick.get('title') or ''
                 self._save()
+            # слот пачки: ищем награду со словом «пачк»/«pack»
+            with self.lock:
+                has_pack = bool(self.config.get('pack_reward_id'))
+            if not has_pack:
+                pack_pick = None
+                for r in rewards:
+                    t = (r.get('title') or '').lower()
+                    if ('пачк' in t or 'pack' in t) and not r.get('is_paused'):
+                        pack_pick = r
+                        break
+                if pack_pick:
+                    with self.lock:
+                        self.config['pack_reward_id'] = pack_pick.get('id') or ''
+                        self.config['pack_reward_title'] = pack_pick.get('title') or ''
+                        self._save()
 
     # ---------- Опрос наград ----------
 
@@ -560,7 +587,8 @@ class TwitchIntegration:
     def _can_poll(self):
         with self.lock:
             c = self.config
-            return bool(c.get('access_token') and c.get('enabled') and c.get('reward_id') and c.get('user_id'))
+            return bool(c.get('access_token') and c.get('enabled') and c.get('user_id')
+                        and (c.get('reward_id') or c.get('pack_reward_id')))
 
     def _poll_loop(self):
         while not self._stop.is_set():
@@ -578,57 +606,67 @@ class TwitchIntegration:
             user_id = self.config.get('user_id', '')
             reward_id = self.config.get('reward_id', '')
             reward_title = self.config.get('reward_title', '')
-        try:
-            data = self._api('GET', '/channel_points/custom_rewards/redemptions', query={
-                'broadcaster_id': user_id,
-                'reward_id': reward_id,
-                'status': 'UNFULFILLED',
-            })
-        except RuntimeError as exc:
-            text = str(exc)
-            low = text.lower()
-            if '403' in text and ('client' in low or 'manageable' in low):
-                raise RuntimeError(
-                    'Награда создана не этим приложением (например, в панели Twitch) — Twitch не отдаёт её погашения '
-                    'приложению. Нажмите «Создать награду» в админке и выберите новую награду.'
-                )
-            if '403' in text and ('affiliate' in low or 'partner' in low):
-                raise RuntimeError('Награды за баллы доступны только партнёрам/аффилиатам Twitch.')
-            raise
-        items = data.get('data') or []
-        # API отдаёт новые сверху — обрабатываем в хронологическом порядке
-        for item in reversed(items):
-            redemption_id = item.get('id')
-            if not redemption_id or redemption_id in self.seen_redemptions:
-                continue
-            self.seen_redemptions.add(redemption_id)
-            if len(self.seen_redemptions) > 500:
-                self.seen_redemptions.clear()
-            reward = item.get('reward') or {}
-            user_name = item.get('user_name') or item.get('user_login') or 'Зритель'
-            self.publish_event({
-                'type': 'twitch-redeem',
-                'redemption': {
-                    'redemption_id': redemption_id,
-                    'user_id': item.get('user_id') or '',
-                    'user_login': item.get('user_login') or '',
-                    'user_name': user_name,
-                    'reward_title': reward.get('title') or reward_title or 'Награда',
-                    'redeemed_at': item.get('redeemed_at') or '',
-                },
-            })
+            pack_id = self.config.get('pack_reward_id', '')
+            pack_title = self.config.get('pack_reward_title', '')
+        targets = []
+        if reward_id:
+            targets.append((reward_id, 'card', reward_title))
+        if pack_id and pack_id != reward_id:
+            targets.append((pack_id, 'pack', pack_title))
+        for rid, kind, default_title in targets:
+            try:
+                data = self._api('GET', '/channel_points/custom_rewards/redemptions', query={
+                    'broadcaster_id': user_id,
+                    'reward_id': rid,
+                    'status': 'UNFULFILLED',
+                })
+            except RuntimeError as exc:
+                text = str(exc)
+                low = text.lower()
+                if '403' in text and ('client' in low or 'manageable' in low):
+                    raise RuntimeError(
+                        'Награда создана не этим приложением (например, в панели Twitch) — Twitch не отдаёт её погашения '
+                        'приложению. Нажмите «Создать награду» в админке и выберите новую награду.'
+                    )
+                if '403' in text and ('affiliate' in low or 'partner' in low):
+                    raise RuntimeError('Награды за баллы доступны только партнёрам/аффилиатам Twitch.')
+                raise
+            items = data.get('data') or []
+            # API отдаёт новые сверху — обрабатываем в хронологическом порядке
+            for item in reversed(items):
+                redemption_id = item.get('id')
+                if not redemption_id or redemption_id in self.seen_redemptions:
+                    continue
+                self.seen_redemptions.add(redemption_id)
+                if len(self.seen_redemptions) > 500:
+                    self.seen_redemptions.clear()
+                reward = item.get('reward') or {}
+                user_name = item.get('user_name') or item.get('user_login') or 'Зритель'
+                self.publish_event({
+                    'type': 'twitch-redeem',
+                    'redemption': {
+                        'redemption_id': redemption_id,
+                        'reward_id': rid,
+                        'kind': kind,
+                        'user_id': item.get('user_id') or '',
+                        'user_login': item.get('user_login') or '',
+                        'user_name': user_name,
+                        'reward_title': reward.get('title') or default_title or 'Награда',
+                        'redeemed_at': item.get('redeemed_at') or '',
+                    },
+                })
 
     # ---------- Прочее ----------
 
-    def fulfill(self, redemption_id):
+    def fulfill(self, redemption_id, reward_id=None):
         with self.lock:
             user_id = self.config.get('user_id', '')
-            reward_id = self.config.get('reward_id', '')
-        if not (user_id and reward_id and redemption_id):
+            rid = reward_id or self.config.get('reward_id', '')
+        if not (user_id and rid and redemption_id):
             return False
         self._api('PATCH', '/channel_points/custom_rewards/redemptions', query={
             'broadcaster_id': user_id,
-            'reward_id': reward_id,
+            'reward_id': rid,
             'id': redemption_id,
         }, body={'status': 'FULFILLED'})
         return True
@@ -654,6 +692,8 @@ class TwitchIntegration:
                 'user_name': c.get('user_name', ''),
                 'reward_id': c.get('reward_id', ''),
                 'reward_title': c.get('reward_title', ''),
+                'pack_reward_id': c.get('pack_reward_id', ''),
+                'pack_reward_title': c.get('pack_reward_title', ''),
                 'enabled': bool(c.get('enabled', True)),
                 'channel_login': c.get('channel_login', ''),
                 'chat_command': c.get('chat_command', ''),

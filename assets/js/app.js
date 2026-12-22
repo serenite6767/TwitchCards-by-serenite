@@ -522,12 +522,21 @@ async function commitQueue() {
 
 // ===== Панель оверлея =====
 
+function overlayStyle() {
+  const settings = getSettings();
+  return Object.assign({ anim: 'pop', font: 'system', shadow: 60 }, settings.overlay || {});
+}
+
 function overlayUrl() {
   const settings = getSettings();
+  const ov = overlayStyle();
   const url = new URL('overlay.html', location.href);
   url.searchParams.set('room', window.TC_ROOM || 'default');
   url.searchParams.set('pos', settings.pos);
   url.searchParams.set('duration', settings.duration);
+  url.searchParams.set('anim', ov.anim || 'pop');
+  url.searchParams.set('font', ov.font || 'system');
+  url.searchParams.set('shadow', String(ov.shadow == null ? 60 : ov.shadow));
   return url.href;
 }
 
@@ -558,9 +567,16 @@ function renderTestRarityChips() {
 
 function renderOverlayPanel() {
   const settings = getSettings();
+  const ov = overlayStyle();
   $('#overlay-url').textContent = overlayUrl();
   $('#setting-duration').value = settings.duration;
   $('#setting-pos').value = settings.pos;
+  const animEl = $('#ov-anim');
+  if (animEl) animEl.value = ov.anim || 'pop';
+  const fontEl = $('#ov-font');
+  if (fontEl) fontEl.value = ov.font || 'system';
+  const shadowEl = $('#ov-shadow');
+  if (shadowEl) shadowEl.value = ov.shadow == null ? 60 : ov.shadow;
 
   const sel = $('#test-card');
   const prev = sel.value;
@@ -638,6 +654,21 @@ function bindOverlayPanel() {
 
   $('#setting-duration').addEventListener('change', applySettingsFromInputs);
   $('#setting-pos').addEventListener('change', applySettingsFromInputs);
+
+  const ovApply = $('#ov-apply');
+  if (ovApply) {
+    ovApply.addEventListener('click', () => {
+      const overlay = {
+        anim: $('#ov-anim').value || 'pop',
+        font: $('#ov-font').value || 'system',
+        shadow: Number($('#ov-shadow').value),
+      };
+      const settings = saveSettings({ overlay });
+      $('#overlay-url').textContent = overlayUrl();
+      sendToOverlays({ type: 'settings', settings });
+      toast('Вид карточки на оверлее обновлён');
+    });
+  }
 
   $('#test-rarity-chips').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-rarity]');
@@ -814,8 +845,7 @@ function renderTwitchStatus(status) {
   }
 }
 
-function renderRewards(rewards, selectedId, errorText = '') {
-  const sel = $('#twitch-reward');
+function fillRewardSelect(sel, rewards, selectedId, errorText = '') {
   if (!sel) return;
   sel.innerHTML = '';
   const none = document.createElement('option');
@@ -836,6 +866,14 @@ function renderRewards(rewards, selectedId, errorText = '') {
     sel.appendChild(opt);
   });
   sel.value = selectedId || '';
+}
+
+function renderRewards(rewards, selectedId, errorText = '') {
+  fillRewardSelect($('#twitch-reward'), rewards, selectedId, errorText);
+}
+
+function renderPackRewards(rewards, selectedId, errorText = '') {
+  fillRewardSelect($('#twitch-pack-reward'), rewards, selectedId, errorText);
 }
 
 function renderChatStatus(status) {
@@ -906,6 +944,7 @@ async function renderTwitchPanel() {
     $('#chatbot-announce').checked = status.chat_announce_enabled !== false;
     $('#chatbot-replies').checked = status.chat_bot_replies !== false;
     renderRewards(status.rewards || [], status.reward_id);
+    renderPackRewards(status.rewards || [], status.pack_reward_id);
     renderTwitchStatus(status);
     renderChatStatus(status);
     renderChatBotStatus(status);
@@ -981,7 +1020,42 @@ function renderDrops() {
   });
 }
 
-// Выбор случайной карточки и показ её на оверлее (с именем зрителя)
+const PACK_SIZE = 5;
+const PACK_WEIGHTS = { gray: 65, blue: 25, purple: 8, yellow: 2 };
+const PACK_CARD_DURATION = 3.6; // сек на карту в пачке (не больше общей длительности показа)
+
+function fulfillRedemption(opts) {
+  if (!opts.redemptionId) return;
+  twitchFetch('api/twitch/fulfill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redemption_id: opts.redemptionId, reward_id: opts.rewardId || '' }),
+  }).catch(() => { /* оставим награду невыполненной — не критично */ });
+}
+
+function announceChat(text) {
+  twitchFetch('api/chat/announce', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  }).catch(() => { /* бот не критичен */ });
+}
+
+function saveViewerDrop(opts, name, card) {
+  if (!opts.userId) return;
+  twitchFetch('api/drops', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      user_id: opts.userId,
+      user_login: opts.userLogin || '',
+      user_name: name,
+      card: { id: card.id, name: card.name, rarity: card.rarity, image: card.image },
+    }),
+  }).catch(() => { /* коллекция зрителя не сохранилась — не критично */ });
+}
+
+// Одна случайная карточка на оверлей (с именем зрителя)
 function drawCardFor(userName, opts = {}) {
   const name = String(userName || 'Зритель').trim() || 'Зритель';
   if (!state.cards.length) {
@@ -995,45 +1069,84 @@ function drawCardFor(userName, opts = {}) {
   });
   addDropLog({ user: name, name: card.name, rarity: card.rarity, reward: opts.reward || '', ts: Date.now() });
   toast(`«${name}» выбивает «${card.name}»`);
-  // Объявление в чат Twitch (если подключён бот и включены объявления)
   const rarityLabel = (RARITIES[card.rarity] || RARITIES.gray).label;
   const mention = opts.userLogin ? `@${opts.userLogin}` : name;
-  twitchFetch('api/chat/announce', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: `${mention} выбивает карточку «${card.name}» · ${rarityLabel}` }),
-  }).catch(() => { /* бот не критичен */ });
-  if (opts.redemptionId) {
-    twitchFetch('api/twitch/fulfill', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ redemption_id: opts.redemptionId }),
-    }).catch(() => { /* оставим награду невыполненной — не критично */ });
+  announceChat(`${mention} выбивает карточку «${card.name}» · ${rarityLabel}`);
+  fulfillRedemption(opts);
+  saveViewerDrop(opts, name, card);
+}
+
+// Взвешенный ролл редкости для пачки (серое/синее/фиолетовое/жёлтое)
+function rollPackRarity() {
+  const entries = Object.entries(PACK_WEIGHTS).filter(([r]) => state.cards.some((c) => c.rarity === r));
+  if (!entries.length) return null;
+  const total = entries.reduce((sum, [, w]) => sum + w, 0);
+  let x = Math.random() * total;
+  for (const [r, w] of entries) {
+    x -= w;
+    if (x <= 0) return r;
   }
-  if (opts.userId) {
-    twitchFetch('api/drops', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        user_id: opts.userId,
-        user_login: opts.userLogin || '',
-        user_name: name,
-        card: { id: card.id, name: card.name, rarity: card.rarity, image: card.image },
-      }),
-    }).catch(() => { /* коллекция зрителя не сохранилась — не критично */ });
+  return entries[entries.length - 1][0];
+}
+
+// Пачка из 5 карт: может выпасть и всё обычное, и фиолетовые, и пара лег
+function drawPackCards() {
+  const picked = [];
+  for (let i = 0; i < PACK_SIZE; i++) {
+    const rarity = rollPackRarity();
+    const pool = rarity ? state.cards.filter((c) => c.rarity === rarity) : [];
+    const source = pool.length ? pool : state.cards;
+    picked.push(source[Math.floor(Math.random() * source.length)]);
   }
+  return picked;
+}
+
+function drawPackFor(userName, opts = {}) {
+  const name = String(userName || 'Зритель').trim() || 'Зритель';
+  if (!state.cards.length) {
+    toast(`«${name}»: коллекция пуста — нечего выдать`);
+    return;
+  }
+  const cards = drawPackCards();
+  const mention = opts.userLogin ? `@${opts.userLogin}` : name;
+  const baseDuration = getSettings().duration || 6;
+  const cardDuration = Math.min(baseDuration, PACK_CARD_DURATION);
+  // Оверлей: анимация открытия пачки + по очереди 5 карт
+  sendToOverlays({
+    type: 'pack',
+    user: name,
+    login: opts.userLogin || '',
+    duration: cardDuration,
+    holdMs: 1600,
+    cards: cards.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image })),
+  });
+  cards.forEach((card, idx) => {
+    addDropLog({ user: name, name: card.name, rarity: card.rarity, reward: opts.reward || 'Пачка', ts: Date.now() + idx });
+    saveViewerDrop(opts, name, card);
+  });
+  toast(`«${name}» открывает пачку (${cards.length} карт)`);
+  const list = cards.map((c) => `«${c.name}» (${(RARITIES[c.rarity] || RARITIES.gray).label})`).join(', ');
+  announceChat(`${mention} открывает пачку из ${cards.length} карт: ${list}`);
+  fulfillRedemption(opts);
 }
 
 function handleTwitchEvent(msg) {
   if (!msg || typeof msg !== 'object') return;
-  if ((msg.type === 'twitch-redeem' || msg.type === 'chat-draw') && msg.redemption) {
-    const r = msg.redemption;
-    drawCardFor(r.user_name, {
-      redemptionId: r.redemption_id || null,
-      reward: r.reward_title || '',
-      userId: r.user_id || '',
-      userLogin: r.user_login || '',
-    });
+  const r = msg.redemption;
+  if (!r) return;
+  const opts = {
+    redemptionId: r.redemption_id || null,
+    rewardId: r.reward_id || '',
+    reward: r.reward_title || '',
+    userId: r.user_id || '',
+    userLogin: r.user_login || '',
+  };
+  if (msg.type === 'pack-open' || r.kind === 'pack') {
+    drawPackFor(r.user_name, opts);
+    return;
+  }
+  if (msg.type === 'twitch-redeem' || msg.type === 'chat-draw') {
+    drawCardFor(r.user_name, opts);
   }
 }
 
@@ -1109,17 +1222,20 @@ function bindTwitch() {
         body: JSON.stringify({ title, cost }),
       });
       const newId = (res.reward && res.reward.id) || '';
+      const isPack = /пачк|pack/i.test(title);
       if (newId) {
+        const patch = isPack ? { pack_reward_id: newId } : { reward_id: newId };
         const status = await twitchFetch('api/twitch/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reward_id: newId }),
+          body: JSON.stringify(patch),
         });
         state.twitch.status = status;
         renderTwitchStatus(status);
       }
-      renderRewards(res.rewards || [], newId);
-      toast(`Награда «${(res.reward && res.reward.title) || title}» создана и выбрана`);
+      renderRewards(res.rewards || [], (state.twitch.status || {}).reward_id);
+      renderPackRewards(res.rewards || [], (state.twitch.status || {}).pack_reward_id);
+      toast(`Награда «${(res.reward && res.reward.title) || title}» создана и выбрана${isPack ? ' (слот пачки)' : ''}`);
     } catch (err) {
       toast('Не удалось создать награду: ' + err.message);
     }
@@ -1142,6 +1258,47 @@ function bindTwitch() {
       }
     } catch (err) {
       toast('Не удалось сохранить награду: ' + err.message);
+    }
+  });
+
+  $('#twitch-pack-reward').addEventListener('change', async (e) => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pack_reward_id: e.target.value }),
+      });
+      state.twitch.status = status;
+      renderTwitchStatus(status);
+      const picked = (status.rewards || []).find((r) => r.id === status.pack_reward_id);
+      if (picked && picked.is_manageable === false) {
+        toast('Награда для пачки создана в панели Twitch: отметка «выполнено» может быть недоступна — лучше создать награду с «Пачка» в названии');
+      } else {
+        toast(status.pack_reward_id ? `Награда-пачка выбрана: ${status.pack_reward_title || 'ок'}` : 'Слот пачки очищен');
+      }
+    } catch (err) {
+      toast('Не удалось сохранить награду-пачку: ' + err.message);
+    }
+  });
+
+  $('#gift-send').addEventListener('click', async () => {
+    const login = $('#gift-login').value.trim();
+    if (!login) {
+      toast('Укажите ник зрителя (логин Twitch)');
+      return;
+    }
+    const count = Math.max(1, Math.min(50, Number($('#gift-count').value) || 1));
+    try {
+      const res = await twitchFetch('api/packs/gift', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_login: login, count }),
+      });
+      const st = $('#gift-status');
+      if (st) st.textContent = `У @${res.user_login} теперь пачек: ${res.packs}`;
+      toast(`Подарено пачек: ${count} зрителю @${res.user_login}`);
+    } catch (err) {
+      toast('Не удалось подарить: ' + err.message);
     }
   });
 
@@ -1228,13 +1385,15 @@ async function refreshRewards(silent = false) {
     const rewards = data.rewards || [];
     if (state.twitch.status) state.twitch.status.rewards = rewards;
     renderRewards(rewards, status.reward_id);
+    renderPackRewards(rewards, status.pack_reward_id);
     if (!silent) {
       toast(rewards.length
         ? `Наград: ${rewards.length}`
-        : 'Наград нет — нажмите «Создать награду» (награда из панели Twitch не отмечается приложением автоматически)');
+        : 'Наград нет — нажмите «Создать награду» (награда с «Пачка» в названии попадёт в слот пачки)');
     }
   } catch (err) {
     renderRewards([], (state.twitch.status || {}).reward_id, err.message);
+    renderPackRewards([], (state.twitch.status || {}).pack_reward_id, err.message);
     if (!silent) toast('Не удалось получить награды: ' + err.message);
   }
 }

@@ -10,6 +10,7 @@ const ROOM = ((new URLSearchParams(location.search)).get('room') || 'default')
 const state = {
   user: null,
   drops: [],
+  packs: 0,
   loginCode: null,
   loginTimer: null,
   pollTimer: null,
@@ -185,6 +186,50 @@ function renderDrops() {
   grid.appendChild(frag);
 }
 
+function packsWord(n) {
+  const n10 = n % 10;
+  const n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return 'пачка';
+  if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return 'пачки';
+  return 'пачек';
+}
+
+function renderPacks() {
+  const box = $('#viewer-packs-box');
+  if (!box) return;
+  const n = Number(state.packs) || 0;
+  box.hidden = n <= 0;
+  if (n > 0) {
+    $('#viewer-packs-text').textContent = `У тебя ${n} ${packsWord(n)} — можно открыть!`;
+  }
+}
+
+async function loadPacks() {
+  try {
+    const data = await api('api/viewer/packs');
+    state.packs = Number(data.packs) || 0;
+    renderPacks();
+  } catch { /* ignore */ }
+}
+
+async function openPack() {
+  const btn = $('#viewer-open-pack');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('api/packs/open', { method: 'POST', body: '{}' });
+    state.packs = Number(res.packs) || 0;
+    renderPacks();
+    toast('Пачка открывается — смотри на стрим!');
+    setTimeout(loadDrops, 1500);
+    setTimeout(loadDrops, 8000);
+    setTimeout(loadDrops, 16000);
+  } catch (err) {
+    toast(err.message || 'Не удалось открыть пачку');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadDrops() {
   try {
     const data = await api('api/viewer/drops');
@@ -261,8 +306,11 @@ async function init() {
   }
 
   renderCabinet();
+  $('#viewer-open-pack').addEventListener('click', openPack);
   await loadDrops();
+  await loadPacks();
   setInterval(loadDrops, 15000);
+  setInterval(loadPacks, 15000);
 }
 
 init();

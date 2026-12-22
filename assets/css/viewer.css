@@ -67,3 +67,15 @@
   color: var(--muted);
   white-space: nowrap;
 }
+
+/* Подаренные пачки на странице зрителя */
+.pack-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.pack-box strong { font-size: 15px; }
+.pack-box .muted { margin-top: 4px; }

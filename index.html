@@ -135,6 +135,34 @@
             </label>
           </div>
 
+          <h2>Вид карточки на оверлее</h2>
+          <div class="fields">
+            <label class="field"><span>Анимация появления</span>
+              <select id="ov-anim">
+                <option value="pop">Всплытие (по умолчанию)</option>
+                <option value="slide">Выезд сбоку</option>
+                <option value="flip">Переворот</option>
+                <option value="zoom">Приближение</option>
+                <option value="fade">Плавное появление</option>
+              </select>
+            </label>
+            <label class="field"><span>Шрифт подписи</span>
+              <select id="ov-font">
+                <option value="system">Системный</option>
+                <option value="serif">С засечками</option>
+                <option value="mono">Моноширинный</option>
+                <option value="display">Жирный (Impact)</option>
+              </select>
+            </label>
+            <label class="field"><span>Сила тени (0–100)</span>
+              <input type="range" id="ov-shadow" min="0" max="100" step="5" value="60">
+            </label>
+          </div>
+          <div class="field-actions">
+            <button class="btn" type="button" id="ov-apply">Применить вид</button>
+            <span class="muted small">применяется к оверлею и превью сразу</span>
+          </div>
+
           <h2>Проверка</h2>
           <div class="reveal-test">
             <select id="test-card" aria-label="Карточка для показа"><option value="">Случайная карточка</option></select>
@@ -188,16 +216,17 @@
 
         <div class="glass">
           <h2>2. Награды за баллы (только для партнёров/аффилиатов Twitch)</h2>
-          <p class="muted small">Доступно каналам с партнёркой/аффилиаткой Twitch: нажмите «Создать награду» (или выберите созданную этим приложением). Зритель гасит награду — карточка выпадает на оверлее и сохраняется в его коллекцию.</p>
+          <p class="muted small">Доступно каналам с партнёркой/аффилиаткой Twitch: нажмите «Создать награду» (для пачки укажите в названии слово «Пачка» — она попадёт в слот пачки). Зритель гасит награду «карточка» — выпадает 1 карта; «пачка» — 5 карт по очереди на оверлее и в коллекцию.</p>
           <div class="fields">
-            <label class="field"><span>Награда</span><select id="twitch-reward"><option value="">— не выбрана —</option></select></label>
+            <label class="field"><span>Награда: одна карточка</span><select id="twitch-reward"><option value="">— не выбрана —</option></select></label>
+            <label class="field"><span>Награда: пачка из 5 карт</span><select id="twitch-pack-reward"><option value="">— не выбрана —</option></select></label>
           </div>
           <div class="field-actions">
             <button class="btn" type="button" id="twitch-refresh-rewards">Обновить список</button>
             <label class="check inline"><input type="checkbox" id="twitch-enabled" checked><span>Принимать награды</span></label>
           </div>
           <div class="fields" style="margin-top:12px">
-            <label class="field"><span>Новая награда — название</span><input id="reward-new-title" value="Карточка" maxlength="45"></label>
+            <label class="field"><span>Новая награда — название («Пачка…» → слот пачки)</span><input id="reward-new-title" value="Карточка" maxlength="45"></label>
             <label class="field"><span>Стоимость, баллов</span><input id="reward-new-cost" type="number" min="1" max="1000000" step="1" value="500"></label>
           </div>
           <div class="field-actions">
@@ -226,6 +255,19 @@
           <label class="check inline"><input type="checkbox" id="chatbot-replies" checked><span>Отвечать на команды в чате</span></label>
         </div>
         <p class="relay-status" id="chatbot-status">Бот не подключён</p>
+      </div>
+
+      <div class="glass" style="margin-top:18px">
+        <h2>Подарить пачки карточек</h2>
+        <p class="muted small">Подарите пачки (по 5 карт) зрителю: он откроет их на своей странице («Мои карточки»), карты по очереди покажутся на оверлее и попадут в его коллекцию.</p>
+        <div class="fields">
+          <label class="field"><span>Ник зрителя (логин Twitch)</span><input id="gift-login" autocomplete="off" spellcheck="false" placeholder="например vasya"></label>
+          <label class="field"><span>Сколько пачек</span><input id="gift-count" type="number" min="1" max="50" step="1" value="1"></label>
+        </div>
+        <div class="field-actions">
+          <button class="btn primary" type="button" id="gift-send">Подарить пачки</button>
+          <span class="muted small" id="gift-status"></span>
+        </div>
       </div>
 
       <div class="glass" style="margin-top:18px">

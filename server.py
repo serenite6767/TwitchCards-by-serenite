@@ -159,8 +159,10 @@ class Room:
             self.twitch_events.publish, implicit_redirect_uri=OAUTH_REDIRECT)
         self.sessions_file = os.path.join(self.dir, 'viewer_sessions.json')
         self.drops_file = os.path.join(self.dir, 'viewer_drops.json')
+        self.packs_file = os.path.join(self.dir, 'viewer_packs.json')
         self.sessions = _load_json(self.sessions_file, {})
         self.drops = _load_json(self.drops_file, [])
+        self.packs = _load_json(self.packs_file, {})
         self.login_codes = {}
         self.chat_cooldowns = {}
         self.chat_connected = False
@@ -228,6 +230,37 @@ class Room:
             if len(self.drops) > MAX_DROPS_KEPT:
                 del self.drops[:-MAX_DROPS_KEPT]
             _save_json(self.drops_file, self.drops)
+
+    def add_gift(self, login, count):
+        key = str(login or '').strip().lower().lstrip('@')
+        if not key:
+            return 0
+        try:
+            count = max(1, min(50, int(count)))
+        except (TypeError, ValueError):
+            count = 1
+        with self.state_lock:
+            self.packs[key] = int(self.packs.get(key, 0)) + count
+            _save_json(self.packs_file, self.packs)
+            return self.packs[key]
+
+    def get_packs(self, login):
+        key = str(login or '').strip().lower()
+        with self.state_lock:
+            return int(self.packs.get(key, 0))
+
+    def take_pack(self, login):
+        key = str(login or '').strip().lower()
+        with self.state_lock:
+            cur = int(self.packs.get(key, 0))
+            if cur <= 0:
+                return False
+            if cur == 1:
+                self.packs.pop(key, None)
+            else:
+                self.packs[key] = cur - 1
+            _save_json(self.packs_file, self.packs)
+            return True
 
     def status(self):
         st = self.twitch.public_status()
@@ -521,6 +554,14 @@ class Handler(SimpleHTTPRequestHandler):
             mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
             self._json(200, {'user': user, 'drops': mine[:200]})
             return
+        if parsed.path == '/api/viewer/packs':
+            room = self._room(parsed)
+            user, _sid = self._current_viewer(room)
+            if not user:
+                self._json(401, {'error': 'not logged in'})
+                return
+            self._json(200, {'packs': room.get_packs(user.get('login'))})
+            return
         if parsed.path == '/api/viewer/login-status':
             room = self._room(parsed)
             qs = parse_qs(parsed.query)
@@ -701,7 +742,7 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == '/api/twitch/fulfill':
             try:
                 data = self._read_json()
-                ok = room.twitch.fulfill((data or {}).get('redemption_id'))
+                ok = room.twitch.fulfill((data or {}).get('redemption_id'), (data or {}).get('reward_id') or None)
             except Exception as exc:
                 self._json(500, {'error': str(exc)})
                 return
@@ -768,6 +809,52 @@ class Handler(SimpleHTTPRequestHandler):
                 'ts': int(time.time()),
             })
             self._json(200, {'ok': True})
+            return
+        if parsed.path == '/api/packs/gift':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            login = str((data or {}).get('user_login') or '').strip().lower().lstrip('@')
+            if not login:
+                self._json(400, {'error': 'Укажите ник зрителя (логин Twitch)'})
+                return
+            try:
+                count = int((data or {}).get('count') or 1)
+            except (TypeError, ValueError):
+                count = 1
+            count = max(1, min(50, count))
+            total = room.add_gift(login, count)
+            try:
+                room.chat_bot.send('@%s, тебе подарено пачек карточек: %d — открой на странице: %s'
+                                   % (login, count, viewer_page_url(room.id)))
+            except Exception:
+                pass
+            self._json(200, {'ok': True, 'user_login': login, 'packs': total})
+            return
+        if parsed.path == '/api/packs/open':
+            user, _sid = self._current_viewer(room)
+            if not user:
+                self._json(401, {'error': 'not logged in'})
+                return
+            if not room.take_pack(user.get('login')):
+                self._json(400, {'error': 'У тебя нет пачек для открытия'})
+                return
+            room.twitch_events.publish({
+                'type': 'pack-open',
+                'redemption': {
+                    'redemption_id': None,
+                    'reward_id': '',
+                    'kind': 'pack',
+                    'user_id': user.get('id') or '',
+                    'user_login': user.get('login') or '',
+                    'user_name': user.get('name') or user.get('login') or 'Зритель',
+                    'reward_title': 'Подаренная пачка',
+                    'redeemed_at': '',
+                },
+            })
+            self._json(200, {'ok': True, 'packs': room.get_packs(user.get('login'))})
             return
         if parsed.path == '/api/chat/bot/disconnect':
             with BOT_LOCK:

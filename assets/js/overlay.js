@@ -14,6 +14,22 @@ let settings = getSettings();
 if (params.get('duration')) settings.duration = Number(params.get('duration')) || settings.duration;
 if (params.get('pos')) settings.pos = params.get('pos');
 
+// Вид карточки (анимация / шрифт / сила тени) — из URL или настроек админки
+const VIS = {
+  anim: params.get('anim') || (settings.overlay && settings.overlay.anim) || 'pop',
+  font: params.get('font') || (settings.overlay && settings.overlay.font) || 'system',
+  shadow: params.get('shadow') || (settings.overlay && settings.overlay.shadow),
+};
+
+function applyVisual() {
+  document.body.dataset.anim = VIS.anim || 'pop';
+  document.body.dataset.font = VIS.font || 'system';
+  const sh = Number(VIS.shadow);
+  const alpha = Math.max(0, Math.min(1, (isNaN(sh) || VIS.shadow === undefined || VIS.shadow === null ? 60 : sh) / 100));
+  document.documentElement.style.setProperty('--shadow-alpha', alpha.toFixed(2));
+}
+applyVisual();
+
 const stage = document.getElementById('stage');
 const queue = [];
 let showing = false;
@@ -33,10 +49,31 @@ applyPosition();
 
 // ===== Очередь показов =====
 
-function pushCard(card) {
+let showToken = 0;
+let packTimers = [];
+
+function clearPackTimers() {
+  packTimers.forEach((t) => clearTimeout(t));
+  packTimers = [];
+}
+
+function pushCard(card, duration) {
   if (!card || !card.image) return;
-  queue.push(card);
-  if (queue.length > 12) queue.splice(0, queue.length - 12);
+  queue.push({ kind: 'card', card, duration });
+  if (queue.length > 20) queue.splice(0, queue.length - 20);
+  if (!showing) next();
+}
+
+function pushPack(pack) {
+  if (!pack || !Array.isArray(pack.cards) || !pack.cards.length) return;
+  queue.push({
+    kind: 'pack',
+    cards: pack.cards,
+    user: pack.user || '',
+    duration: pack.duration,
+    holdMs: pack.holdMs,
+  });
+  if (queue.length > 20) queue.splice(0, queue.length - 20);
   if (!showing) next();
 }
 
@@ -47,12 +84,19 @@ function next() {
     return;
   }
   showing = true;
-  showCard(queue.shift());
+  const item = queue.shift();
+  if (item.kind === 'pack') {
+    showPack(item);
+    return;
+  }
+  showCard(item.card, item.duration);
 }
 
 function clearAll() {
   queue.length = 0;
   clearTimeout(hideTimer);
+  clearPackTimers();
+  showToken += 1;
   showing = false;
   if (currentEl) {
     const el = currentEl;
@@ -80,9 +124,63 @@ function hideCurrent() {
   }, 420);
 }
 
+// ===== Анимация открытия пачки: пачка выезжает, раскрывается, из неё по очереди выходят карты =====
+
+function showPack(item) {
+  const token = showToken;
+  const el = document.createElement('div');
+  el.className = 'pack-show';
+  el.dataset.rarity = 'yellow';
+
+  const glow = document.createElement('div');
+  glow.className = 'pack-glow';
+  const rays = document.createElement('div');
+  rays.className = 'pack-rays';
+  const box = document.createElement('div');
+  box.className = 'pack-box-visual';
+  const logo = document.createElement('div');
+  logo.className = 'pack-logo';
+  logo.textContent = 'TC';
+  const shine = document.createElement('div');
+  shine.className = 'pack-shine';
+  box.append(logo, shine);
+  const flash = document.createElement('div');
+  flash.className = 'pack-flash';
+  const label = document.createElement('div');
+  label.className = 'pack-caption';
+  label.textContent = item.user ? `пачка · ${item.user}` : 'пачка';
+
+  el.append(glow, rays, box, flash, label);
+  stage.appendChild(el);
+  currentEl = el;
+
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('is-in')));
+
+  const holdMs = Math.max(800, Number(item.holdMs) || 1600);
+  clearPackTimers();
+  packTimers.push(setTimeout(() => {
+    if (token !== showToken) return;
+    el.classList.add('is-opening');
+  }, holdMs));
+  packTimers.push(setTimeout(() => {
+    if (token !== showToken) return;
+    el.remove();
+    if (currentEl === el) currentEl = null;
+    const cards = Array.isArray(item.cards) ? item.cards : [];
+    for (let i = cards.length - 1; i >= 0; i--) {
+      queue.unshift({
+        kind: 'card',
+        card: { ...cards[i], by: item.user || '', pack: { index: i + 1, total: cards.length } },
+        duration: item.duration,
+      });
+    }
+    next();
+  }, holdMs + 480));
+}
+
 // ===== Отрисовка карточки =====
 
-function showCard(card) {
+function showCard(card, durationSec) {
   const rarity = RARITIES[card.rarity] ? card.rarity : 'gray';
   const meta = RARITIES[rarity];
 
@@ -140,6 +238,12 @@ function showCard(card) {
     byEl.textContent = `выбил ${card.by}`;
     label.appendChild(byEl);
   }
+  if (card.pack && card.pack.total) {
+    const packEl = document.createElement('div');
+    packEl.className = 'reveal-pack';
+    packEl.textContent = `пачка · ${card.pack.index} / ${card.pack.total}`;
+    label.appendChild(packEl);
+  }
   stage.appendChild(el);
   currentEl = el;
 
@@ -154,7 +258,7 @@ function showCard(card) {
   requestAnimationFrame(() => requestAnimationFrame(start));
   setTimeout(start, 90);
 
-  hideTimer = setTimeout(hideCurrent, clampDuration(settings.duration));
+  hideTimer = setTimeout(hideCurrent, clampDuration(durationSec || settings.duration));
 }
 
 // ===== Приём команд из админки (BroadcastChannel + localStorage) =====
@@ -168,12 +272,21 @@ function handleMessage(msg) {
     seen.add(msg.id);
     if (seen.size > 300) seen.clear();
   }
-  if (msg.type === 'reveal' && msg.card) {
-    pushCard(msg.card);
+  if (msg.type === 'pack' && Array.isArray(msg.cards)) {
+    pushPack(msg);
+  } else if (msg.type === 'reveal' && msg.card) {
+    pushCard(msg.card, msg.duration);
   } else if (msg.type === 'clear') {
     clearAll();
   } else if (msg.type === 'settings' && msg.settings) {
-    settings = { ...settings, ...msg.settings };
+    const s = msg.settings;
+    settings = { ...settings, ...s, overlay: { ...(settings.overlay || {}), ...(s.overlay || {}) } };
+    if (s.overlay) {
+      if (s.overlay.anim) VIS.anim = s.overlay.anim;
+      if (s.overlay.font) VIS.font = s.overlay.font;
+      if (s.overlay.shadow !== undefined) VIS.shadow = s.overlay.shadow;
+      applyVisual();
+    }
     applyPosition();
   }
 }

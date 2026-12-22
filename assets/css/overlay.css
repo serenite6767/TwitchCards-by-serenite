@@ -284,3 +284,169 @@ body.ov.is-preview .reveal { width: clamp(120px, 20vh, 190px); gap: 12px; }
   .reveal, .reveal-rays, .reveal-shine, .reveal-particles span { animation-duration: .01s !important; }
 }
 
+/* ===== Кастомизация вида (админка: анимация / шрифт / тень) ===== */
+body.ov { --shadow-alpha: .6; }
+
+.reveal-card {
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .45),
+    0 26px 60px rgba(0, 0, 0, var(--shadow-alpha, .6)),
+    0 0 46px -6px var(--rc-glow),
+    0 0 110px -20px var(--rc-glow);
+}
+.reveal[data-rarity="yellow"] .reveal-card {
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .45),
+    0 26px 60px rgba(0, 0, 0, var(--shadow-alpha, .6)),
+    0 0 56px -4px var(--rc-glow),
+    0 0 140px -16px var(--rc-glow);
+}
+
+.reveal-pack {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .62);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .8);
+}
+
+/* Шрифты подписи */
+body.ov[data-font="serif"] .reveal-name,
+body.ov[data-font="serif"] .reveal-rarity,
+body.ov[data-font="serif"] .reveal-by,
+body.ov[data-font="serif"] .reveal-pack { font-family: Georgia, "Times New Roman", serif; }
+body.ov[data-font="mono"] .reveal-name,
+body.ov[data-font="mono"] .reveal-rarity,
+body.ov[data-font="mono"] .reveal-by,
+body.ov[data-font="mono"] .reveal-pack { font-family: "Cascadia Code", Consolas, "Courier New", monospace; }
+body.ov[data-font="display"] .reveal-name,
+body.ov[data-font="display"] .reveal-rarity,
+body.ov[data-font="display"] .reveal-by,
+body.ov[data-font="display"] .reveal-pack { font-family: Impact, "Arial Black", "Segoe UI Black", sans-serif; letter-spacing: .02em; }
+
+/* Анимации появления карточки (по умолчанию — pop из базовых стилей) */
+@keyframes cardSlide {
+  0%   { opacity: 0; transform: translateX(-140px) rotateZ(-8deg) scale(.8); }
+  60%  { opacity: 1; }
+  100% { opacity: 1; transform: translateX(0) rotateZ(0deg) scale(1); }
+}
+@keyframes cardFlip {
+  0%   { opacity: 0; transform: rotateY(180deg) scale(.8); }
+  50%  { opacity: 1; }
+  100% { opacity: 1; transform: rotateY(0deg) scale(1); }
+}
+@keyframes cardZoom {
+  0%   { opacity: 0; transform: scale(1.7); filter: blur(6px); }
+  60%  { opacity: 1; }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+@keyframes cardFade {
+  0%   { opacity: 0; transform: scale(.97); }
+  100% { opacity: 1; transform: scale(1); }
+}
+body.ov[data-anim="slide"] .reveal.is-in .reveal-card { animation: cardSlide .65s cubic-bezier(.18, .89, .28, 1.1) both; }
+body.ov[data-anim="flip"]  .reveal.is-in .reveal-card { animation: cardFlip .75s cubic-bezier(.18, .89, .28, 1.08) both; transform-origin: 50% 50%; }
+body.ov[data-anim="zoom"]  .reveal.is-in .reveal-card { animation: cardZoom .55s cubic-bezier(.16, 1, .3, 1) both; }
+body.ov[data-anim="fade"]  .reveal.is-in .reveal-card { animation: cardFade .5s ease both; }
+
+/* ===== Пачка: анимация открытия (пачка выезжает → раскрывается → карты по очереди) ===== */
+.pack-show {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: clamp(180px, 24vh, 260px);
+  opacity: 0;
+  transform: translateY(60px) scale(.8);
+  transition: opacity .45s cubic-bezier(.16, 1, .3, 1), transform .55s cubic-bezier(.18, .89, .28, 1.12);
+  perspective: 900px;
+}
+.pack-show.is-in { opacity: 1; transform: none; }
+.pack-show.is-out { opacity: 0; transform: translateY(-14px) scale(.94); transition-duration: .35s; }
+
+.pack-glow {
+  position: absolute; left: 50%; top: 42%; width: 170%; aspect-ratio: 1;
+  transform: translate(-50%, -50%) scale(.7);
+  background: radial-gradient(circle, rgba(255, 201, 74, .55) 0%, rgba(173, 107, 255, .32) 40%, transparent 68%);
+  filter: blur(16px); opacity: 0;
+  transition: opacity .6s ease .05s, transform .7s ease .05s;
+  pointer-events: none;
+}
+.pack-show.is-in .pack-glow {
+  opacity: 1; transform: translate(-50%, -50%) scale(1);
+  animation: packGlowPulse 1.1s ease-in-out .7s infinite alternate;
+}
+.pack-rays {
+  position: absolute; left: 50%; top: 42%; width: 185%; aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(from 0deg, rgba(255, 201, 74, .5) 0deg 5deg, transparent 5deg 22deg);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, .5) 36%, transparent 66%);
+  mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, .5) 36%, transparent 66%);
+  opacity: 0; transition: opacity .8s ease .1s;
+  mix-blend-mode: screen; pointer-events: none;
+  animation: packRaysSpin 16s linear infinite;
+}
+.pack-show.is-in .pack-rays { opacity: .45; }
+
+.pack-box-visual {
+  position: relative; z-index: 2; width: 86%; aspect-ratio: 3 / 4; border-radius: 18px;
+  background: linear-gradient(150deg, #2b2140 0%, #4b2d78 45%, #16233d 100%);
+  border: 2px solid rgba(255, 255, 255, .28);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, .45),
+    0 26px 60px rgba(0, 0, 0, var(--shadow-alpha, .6)),
+    0 0 46px -6px rgba(255, 201, 74, .6),
+    0 0 110px -20px rgba(173, 107, 255, .6);
+  display: grid; place-items: center; overflow: hidden;
+  animation: packWiggle .28s ease-in-out .5s infinite alternate;
+}
+.pack-logo {
+  font-family: Impact, "Arial Black", sans-serif;
+  font-size: clamp(34px, 6vh, 56px);
+  letter-spacing: .08em; color: #fff;
+  text-shadow: 0 0 24px rgba(255, 201, 74, .8);
+  z-index: 1;
+}
+.pack-shine {
+  position: absolute; inset: 0;
+  background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, .5) 46%, rgba(255, 255, 255, .08) 54%, transparent 66%);
+  transform: translateX(-130%);
+  animation: shineSweep 1.6s cubic-bezier(.3, .1, .3, 1) .35s both;
+  pointer-events: none; mix-blend-mode: screen;
+}
+.pack-flash {
+  position: absolute; left: 50%; top: 42%; width: 190%; aspect-ratio: 1;
+  transform: translate(-50%, -50%) scale(.3); border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, .95) 0%, rgba(255, 201, 74, .6) 35%, transparent 70%);
+  opacity: 0; pointer-events: none; z-index: 3;
+}
+.pack-caption {
+  position: relative; z-index: 2;
+  font-size: clamp(14px, 2vh, 19px); font-weight: 650; color: #fff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, .85);
+  text-align: center;
+  transition: opacity .25s ease;
+}
+
+.pack-show.is-opening .pack-box-visual { animation: packBurst .48s cubic-bezier(.3, .1, .4, 1) forwards; }
+.pack-show.is-opening .pack-flash { animation: packFlash .5s ease-out forwards; }
+.pack-show.is-opening .pack-rays { opacity: .85; transform: translate(-50%, -50%) scale(1.25); transition: transform .45s ease, opacity .3s ease; }
+.pack-show.is-opening .pack-caption { opacity: 0; }
+
+@keyframes packWiggle { from { transform: rotate(-1.6deg) translateY(0); } to { transform: rotate(1.6deg) translateY(-4px); } }
+@keyframes packGlowPulse { from { opacity: .75; } to { opacity: 1; } }
+@keyframes packRaysSpin { from { transform: translate(-50%, -50%) rotate(0deg); } to { transform: translate(-50%, -50%) rotate(360deg); } }
+@keyframes packBurst {
+  0%   { transform: scale(1) rotate(0deg); opacity: 1; }
+  45%  { transform: scale(1.18) rotate(4deg); }
+  100% { transform: scale(1.5) rotate(-6deg); opacity: 0; }
+}
+@keyframes packFlash {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(.3); }
+  35%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.4); }
+}
+
+
