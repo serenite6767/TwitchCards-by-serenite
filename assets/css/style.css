@@ -630,6 +630,83 @@ img { display: block; max-width: 100%; }
 .ov-side { width: 100%; }
 .ov-side .preview-frame { aspect-ratio: 16 / 9; max-height: 78vh; }
 
+/* Вкладка «Оверлей»: превью слева (компактнее), настройки — отдельным блоком справа */
+.overlay-grid-split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  align-items: start;
+}
+.overlay-grid-split .ov-side {
+  position: sticky;
+  top: 86px;
+}
+.overlay-grid-split .ov-side .preview-frame { max-height: 66vh; }
+.overlay-grid-split .ov-settings { margin-top: 0; }
+.overlay-grid-split .ov-cards { grid-template-columns: minmax(0, 1fr); }
+.overlay-grid-split .fields.chances-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* Стиль «окон»: панели с тайтлбаром, точками и объёмной тенью */
+.win-dots { display: inline-flex; gap: 6px; flex: none; }
+.win-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #363b47;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35);
+}
+.win-dots i:nth-child(1) { background: #ff6159; }
+.win-dots i:nth-child(2) { background: #ffbd2e; }
+.win-dots i:nth-child(3) { background: #28c840; }
+
+.overlay-grid-split .ov-side .preview,
+.overlay-grid-split .ov-settings {
+  border-radius: 18px;
+  border: 1px solid rgba(173, 107, 255, .22);
+  background: linear-gradient(180deg, #1c1f27 0%, #14161c 100%);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, .06) inset,
+    0 28px 60px -30px rgba(0, 0, 0, .9),
+    0 0 48px -24px rgba(143, 91, 255, .55);
+  overflow: hidden;
+}
+.overlay-grid-split .ov-side .preview {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.overlay-grid-split .ov-settings { padding: 0; }
+
+.overlay-grid-split .preview > .ov-head,
+.overlay-grid-split .ov-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 11px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .015));
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+.overlay-grid-split .preview > .ov-head h2,
+.overlay-grid-split .ov-settings-head h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: #d5d9e2;
+}
+.overlay-grid-split .preview > .ov-head .ov-live { margin-left: auto; }
+.overlay-grid-split .ov-settings-head .ov-scroll-hint { margin-left: auto; }
+
+.overlay-grid-split .ov-side .preview-frame {
+  margin: 14px 14px 0;
+  border-radius: 12px;
+  border-color: rgba(255, 255, 255, .08);
+}
+.overlay-grid-split .ov-side .preview > .muted.small { margin: 10px 16px 14px; }
+
+.ov-settings-note { margin: 0 0 12px; }
+
 .ov-settings {
   margin-top: 18px;
   padding: 0;
@@ -869,6 +946,9 @@ img { display: block; max-width: 100%; }
 }
 @media (max-width: 900px) {
   .overlay-grid { grid-template-columns: 1fr; }
+  .overlay-grid-split .ov-col,
+  .overlay-grid-split .ov-cards { grid-template-columns: minmax(0, 1fr); }
+  .overlay-grid-split .ov-side { position: static; }
 }
 @media (max-width: 760px) {
   .topbar { flex-wrap: wrap; gap: 10px 12px; }

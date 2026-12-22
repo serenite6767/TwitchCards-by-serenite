@@ -124,10 +124,11 @@
         и укажите в OBS ссылку на <code>overlay.html</code> с того же адреса.
       </div>
 
-      <div class="overlay-grid">
+      <div class="overlay-grid overlay-grid-split">
         <div class="ov-side">
           <div class="glass preview">
             <div class="ov-head">
+              <span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
               <h2>Превью оверлея</h2>
               <span class="ov-live"><i></i>live</span>
             </div>
@@ -140,13 +141,12 @@
 
         <div class="glass ov-settings">
           <div class="ov-settings-head">
-            <div>
-              <h2>Настройки оверлея</h2>
-              <p class="muted small">Листайте блок вниз: ссылка для OBS, длительность и позиция, вид карточки, шансы и проверка показа.</p>
-            </div>
+            <span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h2>Настройки оверлея</h2>
             <span class="ov-scroll-hint" aria-hidden="true">Листать ↓</span>
           </div>
           <div class="ov-settings-scroll" id="ov-settings-scroll">
+            <p class="muted small ov-settings-note">Листайте блок вниз: ссылка для OBS, длительность и позиция, вид карточки, шансы и проверка показа.</p>
             <div class="ov-cards">
               <div class="ov-section wide">
                 <div class="ov-head">
