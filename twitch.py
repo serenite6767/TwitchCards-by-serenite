@@ -45,7 +45,7 @@ class TwitchIntegration:
             'access_token': '', 'refresh_token': '',
             'user_id': '', 'user_login': '', 'user_name': '',
             'reward_id': '', 'reward_title': '', 'enabled': True,
-            'channel_login': '', 'chat_command': '!карта', 'chat_cooldown': 60, 'chat_enabled': True,
+            'channel_login': '', 'chat_command': '', 'chat_cooldown': 0, 'chat_enabled': False,
             'chat_access_token': '', 'chat_bot_login': '', 'chat_bot_name': '',
             'chat_bot_enabled': True, 'chat_announce_enabled': True, 'chat_bot_replies': True,
         }
@@ -450,8 +450,7 @@ class TwitchIntegration:
             if '403' in text and ('affiliate' in text.lower() or 'partner' in text.lower()):
                 raise RuntimeError(
                     'награды за баллы недоступны — канал должен быть партнёром или аффилиатом Twitch. '
-                    'Это не мешает работе: вход зрителей и выдача карточек по команде в чате (!карта) '
-                    'работают без наград — настройте блок «Чат Twitch» ниже.'
+                    'Это ограничение Twitch: без статуса аффилиата награды за баллы не работают.'
                 )
             raise
         rewards = []

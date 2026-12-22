@@ -105,17 +105,20 @@ function saveSettings(patch) {
 let channel = null;
 try { channel = new BroadcastChannel('twitchcards'); } catch { /* не поддерживается */ }
 
-  // Комната стримера: ?room=... (в админке — из URL/локального хранилища, иначе новая)
+  // Комната стримера: у админки ВСЕГДА своя уникальная комната (общий 'default' не используется).
   const _qs = new URLSearchParams(location.search);
   const _isAdmin = !/overlay\.html|viewer\.html/.test(location.pathname);
-  let _room = (_qs.get('room') || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
-  if (!_room) {
+  const _urlRoom = (_qs.get('room') || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  let _room = '';
+  if (_urlRoom && _urlRoom !== 'default') {
+    _room = _urlRoom;
+  } else if (_isAdmin) {
     try { _room = localStorage.getItem('tc_room') || ''; } catch { _room = ''; }
+    if (_room === 'default') _room = ''; // старый общий room больше не используем
+    if (!_room) _room = 'r' + Math.random().toString(36).slice(2, 10);
+  } else {
+    _room = _urlRoom || 'default';
   }
-  if (!_room && _isAdmin) {
-    _room = 'r' + Math.random().toString(36).slice(2, 10);
-  }
-  if (!_room) _room = 'default';
   if (_isAdmin) {
     try { localStorage.setItem('tc_room', _room); } catch { /* ignore */ }
   }

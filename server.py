@@ -336,49 +336,13 @@ def handle_chat_message(room, msg):
     low = text.lower()
     words = low.split()
     first = words[0].rstrip('.,!?;:()') if words else ''
-    with room.twitch.lock:
-        command = (room.twitch.config.get('chat_command') or '').strip().lower()
-        cooldown = int(room.twitch.config.get('chat_cooldown') or 0)
-        enabled = bool(room.twitch.config.get('chat_enabled', True))
-    # 2) Команды-справка — бот отвечает всем
+    # 2) Команды-справка — бот отвечает всем (карточки выдаются только за баллы канала)
     if first in ('!помощь', '!help', '!команды', '!хелп'):
-        parts = []
-        if enabled and command:
-            parts.append('%s — выбить карточку' % command)
-        parts.append('!мои — мои карточки (%s)' % viewer_page_url(room.id))
-        parts.append('!помощь — эта справка')
-        bot_reply(room, '%s, команды: %s' % (mention, '; '.join(parts)))
+        bot_reply(room, '%s, команды: !мои — мои карточки; !помощь — эта справка. Карточки выбиваются за баллы канала на стриме.' % mention)
         return
     if first in ('!мои', '!карточки', '!cards', '!коллекция'):
         bot_reply(room, '%s, мои карточки (вход через Twitch): %s' % (mention, viewer_page_url(room.id)))
         return
-    # 3) Команда выдачи карточки (например, !карта)
-    if not enabled or not command:
-        return
-    if low == command or low.startswith(command + ' '):
-        key = msg.get('user_id') or login or 'anon'
-        now = time.time()
-        wait = 0
-        with room.state_lock:
-            last = room.chat_cooldowns.get(key, 0)
-            if now - last < cooldown:
-                wait = int(cooldown - (now - last)) + 1
-            else:
-                room.chat_cooldowns[key] = now
-        if wait:
-            bot_reply(room, '%s, карточку можно тянуть раз в %d сек — подожди ещё %d сек.' % (mention, cooldown, wait))
-            return
-        room.twitch_events.publish({
-            'type': 'chat-draw',
-            'redemption': {
-                'redemption_id': None,
-                'user_id': msg.get('user_id') or '',
-                'user_login': login,
-                'user_name': name,
-                'reward_title': command,
-                'redeemed_at': '',
-            },
-        })
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -678,7 +642,7 @@ class Handler(SimpleHTTPRequestHandler):
                 except Exception as exc:
                     self._json(400, {'error': str(exc)})
                     return
-                self._json(200, {'ok': True, 'redirect': '/?room=default#twitch'})
+                self._json(200, {'ok': True, 'redirect': '/#twitch'})
                 return
             room = get_room(room_id)
             if room.twitch.pop_state_mode(oauth_state) != expected:
