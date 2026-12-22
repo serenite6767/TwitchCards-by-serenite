@@ -19,16 +19,15 @@ const VIS = {
   anim: params.get('anim') || (settings.overlay && settings.overlay.anim) || 'pop',
   font: params.get('font') || (settings.overlay && settings.overlay.font) || 'system',
   shadow: params.get('shadow') || (settings.overlay && settings.overlay.shadow),
-  back: params.get('back') || (settings.overlay && settings.overlay.back) || 'classic',
 };
 
 function applyVisual() {
   document.body.dataset.anim = VIS.anim || 'pop';
   document.body.dataset.font = VIS.font || 'system';
-  document.body.dataset.back = VIS.back || 'classic';
-  const sh = Number(VIS.shadow);
-  const alpha = Math.max(0, Math.min(1, (isNaN(sh) || VIS.shadow === undefined || VIS.shadow === null ? 60 : sh) / 100));
-  document.documentElement.style.setProperty('--shadow-alpha', alpha.toFixed(2));
+  // тень задаётся числом в миллиметрах (0–30)
+  const mm = Number(VIS.shadow);
+  const val = isNaN(mm) || VIS.shadow === undefined || VIS.shadow === null ? 7 : Math.max(0, Math.min(30, mm));
+  document.documentElement.style.setProperty('--shadow-mm', String(val));
 }
 applyVisual();
 
@@ -213,17 +212,12 @@ function showCard(card, durationSec) {
 
   const cardEl = document.createElement('div');
   cardEl.className = 'reveal-card';
-  const front = document.createElement('div');
-  front.className = 'reveal-front';
   const img = document.createElement('img');
   img.alt = '';
   img.src = card.image;
   const shine = document.createElement('div');
   shine.className = 'reveal-shine';
-  front.append(img, shine);
-  const back = document.createElement('div');
-  back.className = 'reveal-back';
-  cardEl.append(front, back);
+  cardEl.append(img, shine);
 
   const label = document.createElement('div');
   label.className = 'reveal-label';
@@ -292,7 +286,6 @@ function handleMessage(msg) {
       if (s.overlay.anim) VIS.anim = s.overlay.anim;
       if (s.overlay.font) VIS.font = s.overlay.font;
       if (s.overlay.shadow !== undefined) VIS.shadow = s.overlay.shadow;
-      if (s.overlay.back) VIS.back = s.overlay.back;
       applyVisual();
     }
     applyPosition();

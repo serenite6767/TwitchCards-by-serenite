@@ -638,7 +638,7 @@ async function commitQueue() {
 
 function overlayStyle() {
   const settings = getSettings();
-  return Object.assign({ anim: 'pop', font: 'system', shadow: 60, back: 'classic' }, settings.overlay || {});
+  return Object.assign({ anim: 'pop', font: 'system', shadow: 7 }, settings.overlay || {});
 }
 
 function overlayUrl() {
@@ -650,8 +650,7 @@ function overlayUrl() {
   url.searchParams.set('duration', settings.duration);
   url.searchParams.set('anim', ov.anim || 'pop');
   url.searchParams.set('font', ov.font || 'system');
-  url.searchParams.set('shadow', String(ov.shadow == null ? 60 : ov.shadow));
-  url.searchParams.set('back', ov.back || 'classic');
+  url.searchParams.set('shadow', String(ov.shadow == null ? 7 : ov.shadow));
   return url.href;
 }
 
@@ -691,9 +690,7 @@ function renderOverlayPanel() {
   const fontEl = $('#ov-font');
   if (fontEl) fontEl.value = ov.font || 'system';
   const shadowEl = $('#ov-shadow');
-  if (shadowEl) shadowEl.value = ov.shadow == null ? 60 : ov.shadow;
-  const backEl = $('#ov-back');
-  if (backEl) backEl.value = ov.back || 'classic';
+  if (shadowEl) shadowEl.value = ov.shadow == null ? 7 : ov.shadow;
   const chanceMap = { gray: '#chance-gray', blue: '#chance-blue', purple: '#chance-purple', yellow: '#chance-yellow' };
   Object.keys(chanceMap).forEach((key) => {
     const el = $(chanceMap[key]);
@@ -807,27 +804,16 @@ function bindOverlayPanel() {
 
   const ovApply = $('#ov-apply');
   if (ovApply) {
-    const backSelect = $('#ov-back');
-    if (backSelect) {
-      // выбор рубашки сразу включает анимацию «Переворот», чтобы она была видна
-      backSelect.addEventListener('change', () => {
-        const animSelect = $('#ov-anim');
-        if (animSelect && animSelect.value !== 'flip') animSelect.value = 'flip';
-      });
-    }
     ovApply.addEventListener('click', () => {
       const overlay = {
         anim: $('#ov-anim').value || 'pop',
         font: $('#ov-font').value || 'system',
-        shadow: Number($('#ov-shadow').value),
-        back: ($('#ov-back') && $('#ov-back').value) || 'classic',
+        shadow: Math.max(0, Math.min(60, Number($('#ov-shadow').value) || 0)),
       };
       const settings = saveSettings({ overlay });
       $('#overlay-url').textContent = overlayUrl();
       sendToOverlays({ type: 'settings', settings });
-      toast(overlay.anim === 'flip'
-        ? 'Вид карточки обновлён'
-        : 'Вид применён. Рубашка видна при анимации «Переворот» — выберите её, чтобы увидеть');
+      toast('Вид карточки на оверлее обновлён');
     });
   }
 
