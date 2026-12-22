@@ -90,6 +90,7 @@ async function init() {
   bindOverlayPanel();
   renderOriginWarning();
   bindTwitch();
+  await handleOAuthHash();
   state.twitch.log = loadDrops();
   renderDrops();
   startTwitchEventsPolling();
@@ -706,6 +707,50 @@ async function twitchFetch(path, options) {
   return res.json();
 }
 
+// Возврат после Twitch OAuth (Implicit Flow): в адресе #access_token=...&state=...
+async function handleOAuthHash() {
+  const raw = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  if (!raw || raw.startsWith('/') || (!raw.includes('access_token=') && !raw.includes('error='))) return;
+  const p = new URLSearchParams(raw);
+  const token = p.get('access_token') || '';
+  const oauthState = p.get('state') || '';
+  const err = p.get('error_description') || p.get('error') || '';
+  try { history.replaceState(null, '', location.pathname + location.search + '#twitch'); } catch { /* ignore */ }
+  if (err || !token) {
+    toast('Twitch: ' + (err || 'не получен токен'));
+    setTab('twitch');
+    return;
+  }
+  if (oauthState.startsWith('v_')) {
+    try {
+      await twitchFetch('api/viewer/oauth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: token, state: oauthState }),
+      });
+      location.replace('viewer.html');
+    } catch (e) {
+      toast('Вход зрителя не удался: ' + e.message);
+      setTab('twitch');
+    }
+    return;
+  }
+  try {
+    const status = await twitchFetch('api/twitch/oauth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token: token, state: oauthState }),
+    });
+    state.twitch.status = status;
+    setTab('twitch');
+    renderTwitchPanel();
+    toast('Twitch подключён');
+  } catch (e) {
+    toast('Не удалось подключить Twitch: ' + e.message);
+    setTab('twitch');
+  }
+}
+
 function renderTwitchStatus(status) {
   const el = $('#twitch-status');
   if (!el) return;
@@ -722,10 +767,10 @@ function renderTwitchStatus(status) {
     el.textContent = text;
   } else if (status.client_id) {
     el.dataset.state = 'off';
-    el.textContent = 'Приложение сохранено, но канал не подключён — нажмите «Подключить Twitch» (нужно только для наград за баллы).';
+    el.textContent = 'Нажмите «Подключить Twitch» — откроется страница Twitch для разрешения доступа (Client Secret не нужен).';
   } else {
     el.dataset.state = 'off';
-    el.textContent = 'Client ID не указан — награды за баллы не подключены (это необязательно: чат и вход зрителей работают ниже).';
+    el.textContent = 'Укажите Client ID приложения Twitch (из консоли dev.twitch.tv) и нажмите «Сохранить». Client Secret не нужен.';
   }
   if (status.last_error) {
     el.dataset.state = 'off';
@@ -785,7 +830,7 @@ async function renderTwitchPanel() {
   try {
     const status = await twitchFetch('api/twitch/status');
     state.twitch.status = status;
-    $('#twitch-redirect-uri').textContent = status.redirect_uri;
+    $('#twitch-redirect-uri').textContent = status.oauth_redirect || status.redirect_uri;
     $('#twitch-client-id').value = status.client_id || '';
     const secretInput = $('#twitch-client-secret');
     secretInput.value = '';
@@ -972,13 +1017,18 @@ function bindTwitch() {
   });
 
   $('#twitch-connect').addEventListener('click', async () => {
+    const clientId = $('#twitch-client-id').value.trim();
+    if (!clientId) {
+      toast('Укажите Client ID приложения Twitch');
+      return;
+    }
     try {
       await twitchFetch('api/twitch/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(collectPatch()),
       });
-      location.href = 'api/twitch/auth';
+      location.href = 'auth/broadcaster';
     } catch (err) {
       toast('Не удалось перейти к Twitch: ' + err.message);
     }

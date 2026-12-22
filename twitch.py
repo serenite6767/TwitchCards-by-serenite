@@ -21,9 +21,10 @@ POLL_INTERVAL = 3.0
 
 
 class TwitchIntegration:
-    def __init__(self, config_path, redirect_uri, publish_event):
+    def __init__(self, config_path, redirect_uri, publish_event, implicit_redirect_uri=None):
         self.config_path = config_path
         self.redirect_uri = redirect_uri
+        self.implicit_redirect_uri = implicit_redirect_uri or redirect_uri
         self.publish_event = publish_event
         self.lock = threading.RLock()
         self.config = self._load()
@@ -183,6 +184,74 @@ class TwitchIntegration:
             if mode == 'broadcaster':
                 params['scope'] = ' '.join(SCOPES)
             return AUTH_URL + '?' + urllib.parse.urlencode(params)
+
+    def build_implicit_auth_url(self, mode='viewer'):
+        """OAuth Implicit Flow (response_type=token) — БЕЗ Client Secret, нужен только Client ID.
+        Токен вернётся в #access_token=... на фронтенде и будет отправлен на сервер."""
+        with self.lock:
+            client_id = self.config.get('client_id', '')
+            if not client_id:
+                raise ValueError('Укажите Client ID приложения Twitch (вкладка «Твич» админки). Client Secret не нужен')
+            state = ('v_' if mode == 'viewer' else 'b_') + secrets.token_urlsafe(12)
+            self.states[state] = mode
+            if len(self.states) > 100:
+                self.states.clear()
+                self.states[state] = mode
+            params = {
+                'client_id': client_id,
+                'redirect_uri': self.implicit_redirect_uri,
+                'response_type': 'token',
+                'state': state,
+                'force_verify': 'true',
+            }
+            if mode == 'broadcaster':
+                params['scope'] = ' '.join(SCOPES)
+            return AUTH_URL + '?' + urllib.parse.urlencode(params)
+
+    def pop_state_mode(self, state):
+        state = str(state or '')
+        with self.lock:
+            return self.states.pop(state, None)
+
+    def validate_token(self, access_token):
+        return self._http_json('GET', 'https://id.twitch.tv/oauth2/validate',
+                               headers={'Authorization': 'OAuth ' + access_token})
+
+    def accept_broadcaster_token(self, access_token):
+        """Принять токен стримера из Implicit Flow (Client Secret не нужен)."""
+        with self.lock:
+            client_id = self.config.get('client_id', '')
+        if not client_id:
+            raise ValueError('Не указан Client ID')
+        info = self.validate_token(access_token)
+        if str(info.get('client_id')) != str(client_id):
+            raise ValueError('Токен выдан для другого Client ID')
+        scopes = info.get('scopes') or []
+        if 'channel:read:redemptions' not in scopes and 'channel:manage:redemptions' not in scopes:
+            raise ValueError('Не выданы права на награды (channel:read:redemptions) — попробуйте подключить заново')
+        user = self._fetch_user_with_token(access_token)
+        with self.lock:
+            self.config['access_token'] = access_token
+            self.config['refresh_token'] = ''
+            self.config['user_id'] = user['id']
+            self.config['user_login'] = user['login']
+            self.config['user_name'] = user['name']
+            self._save()
+        self._autopick_reward()
+        self.start_polling()
+        return self.public_status()
+
+    def accept_viewer_token(self, access_token):
+        """Принять токен зрителя из Implicit Flow и вернуть его данные Twitch."""
+        with self.lock:
+            client_id = self.config.get('client_id', '')
+        if not access_token:
+            raise ValueError('Нет токена')
+        if client_id:
+            info = self.validate_token(access_token)
+            if str(info.get('client_id')) != str(client_id):
+                raise ValueError('Токен выдан для другого Client ID')
+        return self._fetch_user_with_token(access_token)
 
     def handle_callback(self, query):
         error = (query.get('error_description') or query.get('error') or [''])[0]

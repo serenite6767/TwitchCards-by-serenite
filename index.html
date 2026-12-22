@@ -172,15 +172,15 @@
 
       <div class="overlay-grid">
         <div class="glass">
-          <h2>1. Награды за баллы (необязательно)</h2>
-          <p class="muted small">Нужно только для выдачи карточек за каналовые баллы: создайте приложение в Twitch Developer Console (тип — Confidential) и укажите OAuth Redirect URL ниже. Для входа зрителей и команды в чате Client ID не нужен — см. блок «Чат Twitch» ниже.</p>
+          <h2>1. Twitch-приложение — нужен только Client ID</h2>
+          <p class="muted small">Создайте приложение в <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">Twitch Developer Console</a> (тип — «Конфиденциально» или «виден всем», не важно) и добавьте Redirect URL ниже в поле OAuth Redirect URL. Client Secret не нужен: авторизация идёт через OAuth Implicit Flow. После сохранения нажмите «Подключить Twitch».</p>
           <div class="copy-row">
-            <code id="twitch-redirect-uri">http://localhost:8080/auth/callback</code>
+            <code id="twitch-redirect-uri">http://localhost:8080/</code>
             <button class="btn" type="button" id="copy-redirect">Копировать</button>
           </div>
           <div class="fields" style="margin-top:12px">
             <label class="field"><span>Client ID</span><input id="twitch-client-id" autocomplete="off" spellcheck="false"></label>
-            <label class="field"><span>Client Secret</span><input id="twitch-client-secret" type="password" autocomplete="off"></label>
+            <label class="field"><span>Client Secret (необязательно)</span><input id="twitch-client-secret" type="password" autocomplete="off" placeholder="можно оставить пустым"></label>
           </div>
           <div class="field-actions">
             <button class="btn" type="button" id="twitch-save">Сохранить</button>

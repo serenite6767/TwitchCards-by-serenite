@@ -194,9 +194,38 @@ async function logout() {
   location.reload();
 }
 
+// Возврат после Twitch OAuth (Implicit Flow): #access_token=...&state=...
+async function handleOAuthHash() {
+  const raw = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  if (!raw || raw.startsWith('/') || (!raw.includes('access_token=') && !raw.includes('error='))) return false;
+  const p = new URLSearchParams(raw);
+  const token = p.get('access_token') || '';
+  const oauthState = p.get('state') || '';
+  const err = p.get('error_description') || p.get('error') || '';
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
+  if (err || !token) {
+    showLoginSection();
+    showLoginError('Twitch: ' + (err || 'не получен токен'));
+    return false;
+  }
+  try {
+    await api('api/viewer/oauth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ access_token: token, state: oauthState }),
+    });
+    return true;
+  } catch (e) {
+    showLoginSection();
+    showLoginError('Вход через Twitch не удался: ' + e.message);
+    return false;
+  }
+}
+
 async function init() {
   $('#viewer-logout').addEventListener('click', logout);
-  $('#viewer-login-btn').addEventListener('click', startLogin);
+  $('#viewer-login-btn').addEventListener('click', () => { location.href = 'auth/viewer'; });
+  $('#viewer-code-login-btn').addEventListener('click', startLogin);
   $('#viewer-login-cancel').addEventListener('click', () => {
     stopLoginPolling();
     $('#viewer-login-code').hidden = true;
@@ -207,8 +236,11 @@ async function init() {
     showLoginSection();
     showLoginError('Страница открыта не через сервер (server.py) — вход и коллекция недоступны.');
     $('#viewer-login-btn').disabled = true;
+    $('#viewer-code-login-btn').disabled = true;
     return;
   }
+
+  await handleOAuthHash();
 
   try {
     const me = await api('api/viewer/me');

@@ -78,7 +78,9 @@ TWITCH_EVENTS = Relay()
 # например: set PUBLIC_URL=https://my-cards.onrender.com
 # На Bothost адрес подставляется сам из переменной DOMAIN.
 REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://localhost:%d/auth/callback' % PORT)
-TWITCH = TwitchIntegration(os.path.join(CONFIG_DIR, 'twitch_config.json'), REDIRECT_URI, TWITCH_EVENTS.publish)
+# Redirect URL для Implicit Flow (без Client Secret) — корень сайта; именно его нужно указать в Twitch
+OAUTH_REDIRECT = (PUBLIC_URL + '/') if PUBLIC_URL else ('http://localhost:%d/' % PORT)
+TWITCH = TwitchIntegration(os.path.join(CONFIG_DIR, 'twitch_config.json'), REDIRECT_URI, TWITCH_EVENTS.publish, implicit_redirect_uri=OAUTH_REDIRECT)
 
 # ===== Зрители: сессии, выпадения, вход по коду из чата =====
 
@@ -212,6 +214,7 @@ def twitch_status():
     status = TWITCH.public_status()
     status['chat_connected'] = CHAT_CONNECTED
     status['chat_info'] = CHAT_INFO
+    status['oauth_redirect'] = OAUTH_REDIRECT
     return status
 
 
@@ -359,6 +362,22 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._redirect(target)
             return
+        if parsed.path == '/auth/broadcaster':
+            try:
+                target = TWITCH.build_implicit_auth_url('broadcaster')
+            except Exception as exc:
+                self._html(400, 'Не удалось начать подключение Twitch: %s' % exc)
+                return
+            self._redirect(target)
+            return
+        if parsed.path == '/auth/viewer':
+            try:
+                target = TWITCH.build_implicit_auth_url('viewer')
+            except Exception as exc:
+                self._html(400, 'Не удалось начать вход через Twitch: %s' % exc)
+                return
+            self._redirect(target)
+            return
         if parsed.path == '/auth/callback':
             try:
                 result = TWITCH.handle_callback(parse_qs(parsed.query))
@@ -400,6 +419,44 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == '/api/twitch/disconnect':
             TWITCH.disconnect()
             self._json(200, twitch_status())
+            return
+        # --- Implicit Flow (без Client Secret): фронтенд присылает токен из #access_token ---
+        if parsed.path == '/api/twitch/oauth':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            token = str((data or {}).get('access_token') or '')
+            oauth_state = str((data or {}).get('state') or '')
+            if TWITCH.pop_state_mode(oauth_state) != 'broadcaster':
+                self._json(400, {'error': 'Сессия подключения устарела — нажмите «Подключить Twitch» заново'})
+                return
+            try:
+                TWITCH.accept_broadcaster_token(token)
+            except Exception as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            self._json(200, twitch_status())
+            return
+        if parsed.path == '/api/viewer/oauth':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            token = str((data or {}).get('access_token') or '')
+            oauth_state = str((data or {}).get('state') or '')
+            if TWITCH.pop_state_mode(oauth_state) != 'viewer':
+                self._json(400, {'error': 'Сессия входа устарела — нажмите «Войти через Twitch» заново'})
+                return
+            try:
+                user = TWITCH.accept_viewer_token(token)
+            except Exception as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            sid = create_viewer_session(user)
+            self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
             return
         # --- Зрители и чат ---
         if parsed.path == '/api/viewer/login-code':
