@@ -305,6 +305,10 @@ class Room:
             created = int(card.get('createdAt') or int(time.time() * 1000))
         except (TypeError, ValueError):
             created = int(time.time() * 1000)
+        try:
+            chance = max(1, min(100000, int(round(float(card.get('chance', 100))))))
+        except (TypeError, ValueError):
+            chance = 100
         with self.state_lock:
             if raw:
                 try:
@@ -312,11 +316,34 @@ class Room:
                         f.write(raw)
                 except OSError:
                     pass
-            entry = {'id': cid, 'name': name, 'rarity': rarity, 'ext': ext, 'createdAt': created}
+            entry = {'id': cid, 'name': name, 'rarity': rarity, 'ext': ext, 'createdAt': created, 'chance': chance}
             self.cards = [c for c in self.cards if c.get('id') != cid]
             self.cards.append(entry)
             _save_json(self.cards_file, self.cards)
         return entry
+
+    def update_card(self, cid, patch):
+        cid = re.sub(r'[^A-Za-z0-9_-]', '', str(cid or ''))[:64]
+        if not cid or not isinstance(patch, dict):
+            return None
+        with self.state_lock:
+            entry = next((c for c in self.cards if c.get('id') == cid), None)
+            if not entry:
+                return None
+            if 'name' in patch:
+                entry['name'] = str(patch.get('name') or 'Без названия')[:120]
+            if 'rarity' in patch:
+                rr = str(patch.get('rarity') or 'gray')
+                if rr not in ('gray', 'blue', 'purple', 'yellow'):
+                    rr = 'gray'
+                entry['rarity'] = rr
+            if 'chance' in patch:
+                try:
+                    entry['chance'] = max(1, min(100000, int(round(float(patch.get('chance'))))))
+                except (TypeError, ValueError):
+                    pass
+            _save_json(self.cards_file, self.cards)
+            return dict(entry)
 
     def delete_card(self, cid):
         cid = re.sub(r'[^A-Za-z0-9_-]', '', str(cid or ''))[:64]
@@ -341,6 +368,7 @@ class Room:
                 'name': c.get('name') or 'Без названия',
                 'rarity': c.get('rarity') or 'gray',
                 'createdAt': c.get('createdAt') or 0,
+                'chance': c.get('chance') or 100,
                 'image': '/api/card-image?room=%s&id=%s' % (self.id, c.get('id')),
             })
         return out
@@ -447,11 +475,23 @@ class Room:
         except Exception:
             pass
 
+    @staticmethod
+    def _pick_weighted(pool):
+        weights = [max(1, int(c.get('chance') or 100)) for c in pool]
+        total = sum(weights)
+        x = random.uniform(0, total)
+        for c, w in zip(pool, weights):
+            x -= w
+            if x <= 0:
+                return c
+        return pool[-1]
+
     def server_handle_redeem(self, r):
         cards = self.cards_public()
         if not cards:
             return False
-        pool_cards = [{'id': c['id'], 'name': c['name'], 'rarity': c['rarity'], 'image': c['image']} for c in cards]
+        pool_cards = [{'id': c['id'], 'name': c['name'], 'rarity': c['rarity'],
+                       'chance': c.get('chance') or 100, 'image': c['image']} for c in cards]
         name = r.get('user_name') or r.get('user_login') or 'Зритель'
         user_id = r.get('user_id') or ''
         user_login = r.get('user_login') or ''
@@ -462,7 +502,7 @@ class Room:
             for _ in range(PACK_SIZE):
                 rarity = self._roll_rarity(pool_cards)
                 pool = [c for c in pool_cards if c['rarity'] == rarity] or pool_cards
-                picked.append(dict(random.choice(pool)))
+                picked.append(dict(self._pick_weighted(pool)))
             self.relay.publish({
                 'type': 'pack',
                 'user': name,
@@ -476,10 +516,10 @@ class Room:
             preview = ', '.join('«%s» (%s)' % (c['name'], RARITY_LABELS.get(c['rarity'], '')) for c in picked)
             self._server_announce('%s открывает пачку из %d карт: %s' % (mention, len(picked), preview))
         else:
-            # одна карточка: редкость по шансам, затем случайная карта этой редкости
+            # одна карточка: редкость по шансам, затем карта по её шансу внутри редкости
             rar = self._roll_rarity(pool_cards)
             pool = [c for c in pool_cards if c['rarity'] == rar] or pool_cards
-            c = dict(random.choice(pool))
+            c = dict(self._pick_weighted(pool))
             self.relay.publish({
                 'type': 'reveal',
                 'card': {'id': c['id'], 'name': c['name'], 'rarity': c['rarity'], 'image': c['image'], 'by': name},
@@ -1097,6 +1137,19 @@ class Handler(SimpleHTTPRequestHandler):
                 if isinstance(c, dict) and room.save_card(c):
                     saved += 1
             self._json(200, {'ok': True, 'saved': saved, 'cards': room.cards_public()})
+            return
+        if parsed.path == '/api/cards/update':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            patch = {k: (data or {})[k] for k in ('name', 'rarity', 'chance') if k in (data or {})}
+            saved = room.update_card((data or {}).get('id'), patch)
+            if not saved:
+                self._json(404, {'error': 'Карточка не найдена на сервере'})
+                return
+            self._json(200, {'ok': True, 'card': saved, 'cards': room.cards_public()})
             return
         if parsed.path == '/api/cards/delete':
             try:

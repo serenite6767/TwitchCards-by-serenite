@@ -5,7 +5,7 @@
 
 // Классический скрипт (не модуль), чтобы работал и при открытии файла напрямую.
 const {
-  RARITIES, RARITY_ORDER, getAllCards, addCards, deleteCard, compressImage,
+  RARITIES, RARITY_ORDER, getAllCards, addCards, deleteCard, updateCard, compressImage,
   detectRarityFromName, getSettings, saveSettings, sendToOverlays, uid,
 } = window.TCStore;
 
@@ -14,6 +14,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const ICONS = {
   play: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3z"/><path d="m13.5 6.5 3 3"/></svg>',
   trash: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6.5 7l.8 12.1a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/><path d="M10 11v5.5M14 11v5.5"/></svg>',
   close: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
 };
@@ -128,7 +129,7 @@ async function syncCardsWithServer() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            cards: localOnly.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt })),
+            cards: localOnly.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt, chance: c.chance == null ? 100 : c.chance })),
           }),
         });
         if (Array.isArray(res.cards)) server = res.cards;
@@ -245,10 +246,18 @@ function cardTemplate(card) {
   const name = document.createElement('h3');
   name.className = 'tcard-name';
   name.textContent = card.name;
-  name.title = card.name;
+  name.title = `${card.name} · ${r.label} · шанс ${card.chance == null ? 100 : card.chance}`;
 
   const actions = document.createElement('div');
   actions.className = 'tcard-actions';
+
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'icon-btn';
+  editBtn.dataset.action = 'edit';
+  editBtn.title = 'Редактировать (название, редкость, шанс)';
+  editBtn.setAttribute('aria-label', `Редактировать «${card.name}»`);
+  editBtn.innerHTML = ICONS.edit;
 
   const showBtn = document.createElement('button');
   showBtn.type = 'button';
@@ -266,13 +275,69 @@ function cardTemplate(card) {
   delBtn.setAttribute('aria-label', `Удалить «${card.name}»`);
   delBtn.innerHTML = ICONS.trash;
 
-  actions.append(showBtn, delBtn);
+  actions.append(editBtn, showBtn, delBtn);
   body.append(name, actions);
   el.appendChild(body);
   return el;
 }
 
 function bindCollection() {
+  let editingCardId = null;
+
+  function openEditModal(card) {
+    if (!card) return;
+    editingCardId = card.id;
+    $('#edit-name').value = card.name || '';
+    $('#edit-rarity').value = card.rarity || 'gray';
+    $('#edit-chance').value = card.chance == null ? 100 : card.chance;
+    $('#edit-modal').hidden = false;
+    setTimeout(() => {
+      const el = $('#edit-name');
+      if (el) { el.focus(); el.select(); }
+    }, 30);
+  }
+
+  function closeEditModal() {
+    editingCardId = null;
+    const modal = $('#edit-modal');
+    if (modal) modal.hidden = true;
+  }
+
+  async function saveEditModal() {
+    const card = state.cards.find((c) => c.id === editingCardId);
+    if (!card) { closeEditModal(); return; }
+    const name = $('#edit-name').value.trim() || 'Без названия';
+    const rarity = $('#edit-rarity').value || 'gray';
+    const chance = Math.max(1, Math.min(100000, Math.round(Number($('#edit-chance').value) || 100)));
+    card.name = name;
+    card.rarity = rarity;
+    card.chance = chance;
+    try { await updateCard(card); } catch { /* локально не сохранилось — не критично */ }
+    if (twitchServerAvailable()) {
+      try {
+        await twitchFetch('api/cards/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: card.id, name, rarity, chance }),
+        });
+      } catch { /* оффлайн/ещё не на сервере — уедет при следующей синхронизации */ }
+    }
+    closeEditModal();
+    renderFilters();
+    renderCollection();
+    renderOverlayPanel();
+    toast(`Карточка «${name}» обновлена`);
+  }
+
+  $('#edit-save').addEventListener('click', saveEditModal);
+  $('#edit-cancel').addEventListener('click', closeEditModal);
+  $('#edit-modal').addEventListener('click', (e) => {
+    if (e.target === $('#edit-modal')) closeEditModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#edit-modal').hidden) closeEditModal();
+  });
+
   $('#filters').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-filter]');
     if (!chip) return;
@@ -298,7 +363,9 @@ function bindCollection() {
     const card = state.cards.find((c) => c.id === cardId);
     if (!card) return;
 
-    if (btn.dataset.action === 'show') {
+    if (btn.dataset.action === 'edit') {
+      openEditModal(card);
+    } else if (btn.dataset.action === 'show') {
       revealCard(card);
     } else if (btn.dataset.action === 'delete') {
       try {
@@ -546,7 +613,7 @@ async function commitQueue() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          cards: cards.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt })),
+          cards: cards.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt, chance: c.chance == null ? 100 : c.chance })),
         }),
       });
     } catch { /* сервер недоступен — останется локально и догрузится позже */ }
@@ -1193,13 +1260,24 @@ function rollPackRarity() {
   return rollChanceRarity(present);
 }
 
+function pickWeightedFromPool(pool) {
+  const weights = pool.map((c) => Math.max(1, Number(c.chance) || 100));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let x = Math.random() * total;
+  for (let i = 0; i < pool.length; i++) {
+    x -= weights[i];
+    if (x <= 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
 // Одна карта с учётом шансов редкости (для одиночной карточки)
 function pickCardByChance() {
   const present = new Set(state.cards.map((c) => c.rarity));
   const rarity = rollChanceRarity(present);
   const pool = state.cards.filter((c) => c.rarity === rarity);
   const source = pool.length ? pool : state.cards;
-  return source[Math.floor(Math.random() * source.length)];
+  return pickWeightedFromPool(source);
 }
 
 // Пачка из 5 карт: может выпасть и всё обычное, и фиолетовые, и пара лег
@@ -1209,7 +1287,7 @@ function drawPackCards() {
     const rarity = rollPackRarity();
     const pool = rarity ? state.cards.filter((c) => c.rarity === rarity) : [];
     const source = pool.length ? pool : state.cards;
-    picked.push(source[Math.floor(Math.random() * source.length)]);
+    picked.push(pickWeightedFromPool(source));
   }
   return picked;
 }

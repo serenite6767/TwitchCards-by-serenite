@@ -603,6 +603,28 @@ img { display: block; max-width: 100%; }
   border: 0;
 }
 
+/* ===== Модалка редактирования карточки ===== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(6, 7, 9, .62);
+  backdrop-filter: blur(4px);
+}
+.modal {
+  width: min(520px, 100%);
+  padding: 22px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.modal h2 { font-size: 17px; font-weight: 650; margin-bottom: 14px; }
+.modal .muted.small { margin-top: 10px; }
+
 /* ===== Тост ===== */
 .toast {
   position: fixed;

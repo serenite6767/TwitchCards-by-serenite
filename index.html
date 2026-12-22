@@ -289,6 +289,29 @@
     </section>
   </main>
 
+  <div class="modal-backdrop" id="edit-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+      <h2 id="edit-modal-title">Редактировать карточку</h2>
+      <div class="fields">
+        <label class="field"><span>Название</span><input id="edit-name" type="text" maxlength="120" autocomplete="off"></label>
+        <label class="field"><span>Редкость</span>
+          <select id="edit-rarity">
+            <option value="gray">Обычная</option>
+            <option value="blue">Редкая</option>
+            <option value="purple">Эпическая</option>
+            <option value="yellow">Легендарная</option>
+          </select>
+        </label>
+        <label class="field"><span>Шанс (вес среди карт этой редкости)</span><input id="edit-chance" type="number" min="1" max="100000" step="1" value="100"></label>
+      </div>
+      <p class="muted small">Шанс — относительный вес карты внутри её редкости (больше — выпадает чаще). Шансы самих редкостей настраиваются во вкладке «Оверлей».</p>
+      <div class="field-actions">
+        <button class="btn primary" type="button" id="edit-save">Сохранить</button>
+        <button class="btn ghost" type="button" id="edit-cancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script defer src="assets/js/store.js"></script>
   <script defer src="assets/js/app.js"></script>
