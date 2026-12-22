@@ -306,7 +306,7 @@ class Room:
         except (TypeError, ValueError):
             created = int(time.time() * 1000)
         try:
-            chance = max(1, min(100000, int(round(float(card.get('chance', 100))))))
+            chance = max(0, min(100, int(round(float(card.get('chance', 100))))))
         except (TypeError, ValueError):
             chance = 100
         with self.state_lock:
@@ -339,7 +339,7 @@ class Room:
                 entry['rarity'] = rr
             if 'chance' in patch:
                 try:
-                    entry['chance'] = max(1, min(100000, int(round(float(patch.get('chance'))))))
+                    entry['chance'] = max(0, min(100, int(round(float(patch.get('chance'))))))
                 except (TypeError, ValueError):
                     pass
             _save_json(self.cards_file, self.cards)
@@ -363,12 +363,17 @@ class Room:
         with self.state_lock:
             items = list(self.cards)
         for c in sorted(items, key=lambda x: x.get('createdAt') or 0, reverse=True):
+            ch = c.get('chance')
+            try:
+                ch = 100 if ch is None else max(0, min(100, int(round(float(ch)))))
+            except (TypeError, ValueError):
+                ch = 100
             out.append({
                 'id': c.get('id'),
                 'name': c.get('name') or 'Без названия',
                 'rarity': c.get('rarity') or 'gray',
                 'createdAt': c.get('createdAt') or 0,
-                'chance': c.get('chance') or 100,
+                'chance': ch,
                 'image': '/api/card-image?room=%s&id=%s' % (self.id, c.get('id')),
             })
         return out
@@ -421,7 +426,7 @@ class Room:
             for key in out:
                 if key in raw:
                     try:
-                        out[key] = max(0, min(100000, int(round(float(raw[key])))))
+                        out[key] = max(0, min(100, int(round(float(raw[key])))))
                     except (TypeError, ValueError):
                         pass
         return out
@@ -477,8 +482,15 @@ class Room:
 
     @staticmethod
     def _pick_weighted(pool):
-        weights = [max(1, int(c.get('chance') or 100)) for c in pool]
+        weights = []
+        for c in pool:
+            try:
+                weights.append(max(0, min(100, int(round(float(c.get('chance', 100)))))))
+            except (TypeError, ValueError):
+                weights.append(100)
         total = sum(weights)
+        if total <= 0:
+            return random.choice(pool)
         x = random.uniform(0, total)
         for c, w in zip(pool, weights):
             x -= w
@@ -490,8 +502,15 @@ class Room:
         cards = self.cards_public()
         if not cards:
             return False
-        pool_cards = [{'id': c['id'], 'name': c['name'], 'rarity': c['rarity'],
-                       'chance': c.get('chance') or 100, 'image': c['image']} for c in cards]
+        pool_cards = []
+        for c in cards:
+            ch = c.get('chance')
+            try:
+                ch = 100 if ch is None else max(0, min(100, int(round(float(ch)))))
+            except (TypeError, ValueError):
+                ch = 100
+            pool_cards.append({'id': c['id'], 'name': c['name'], 'rarity': c['rarity'],
+                               'chance': ch, 'image': c['image']})
         name = r.get('user_name') or r.get('user_login') or 'Зритель'
         user_id = r.get('user_id') or ''
         user_login = r.get('user_login') or ''

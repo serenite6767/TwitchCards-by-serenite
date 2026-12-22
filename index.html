@@ -172,7 +172,7 @@
           </div>
           <div class="field-actions">
             <button class="btn" type="button" id="chances-save">Сохранить шансы</button>
-            <span class="muted small">доли считаются автоматически от суммы; используются сервером при выдаче пачек и карточек</span>
+            <span class="muted small">проценты 0–100; доли считаются от суммы автоматически; используются сервером при выдаче пачек и карточек</span>
           </div>
 
           <h2>Проверка</h2>
@@ -302,9 +302,9 @@
             <option value="yellow">Легендарная</option>
           </select>
         </label>
-        <label class="field"><span>Шанс (вес среди карт этой редкости)</span><input id="edit-chance" type="number" min="1" max="100000" step="1" value="100"></label>
+        <label class="field"><span>Шанс, % (0–100)</span><input id="edit-chance" type="number" min="0" max="100" step="1" value="100"></label>
       </div>
-      <p class="muted small">Шанс — относительный вес карты внутри её редкости (больше — выпадает чаще). Шансы самих редкостей настраиваются во вкладке «Оверлей».</p>
+      <p class="muted small">Шанс в процентах (0–100) внутри редкости: доли считаются от суммы шансов карт этой редкости (например 30 и 70 → 30% и 70%); если у всех 0 — выпадают равновероятно. Шансы самих редкостей настраиваются во вкладке «Оверлей».</p>
       <div class="field-actions">
         <button class="btn primary" type="button" id="edit-save">Сохранить</button>
         <button class="btn ghost" type="button" id="edit-cancel">Отмена</button>

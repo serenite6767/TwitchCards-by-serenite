@@ -246,7 +246,7 @@ function cardTemplate(card) {
   const name = document.createElement('h3');
   name.className = 'tcard-name';
   name.textContent = card.name;
-  name.title = `${card.name} · ${r.label} · шанс ${card.chance == null ? 100 : card.chance}`;
+  name.title = `${card.name} · ${r.label} · шанс ${card.chance == null ? 100 : card.chance}%`;
 
   const actions = document.createElement('div');
   actions.className = 'tcard-actions';
@@ -308,7 +308,7 @@ function bindCollection() {
     if (!card) { closeEditModal(); return; }
     const name = $('#edit-name').value.trim() || 'Без названия';
     const rarity = $('#edit-rarity').value || 'gray';
-    const chance = Math.max(1, Math.min(100000, Math.round(Number($('#edit-chance').value) || 100)));
+    const chance = Math.max(0, Math.min(100, Math.round(Number($('#edit-chance').value) || 0)));
     card.name = name;
     card.rarity = rarity;
     card.chance = chance;
@@ -778,10 +778,10 @@ function bindOverlayPanel() {
   if (chancesSave) {
     chancesSave.addEventListener('click', async () => {
       const chances = {
-        gray: Math.max(0, Number($('#chance-gray').value) || 0),
-        blue: Math.max(0, Number($('#chance-blue').value) || 0),
-        purple: Math.max(0, Number($('#chance-purple').value) || 0),
-        yellow: Math.max(0, Number($('#chance-yellow').value) || 0),
+        gray: Math.max(0, Math.min(100, Number($('#chance-gray').value) || 0)),
+        blue: Math.max(0, Math.min(100, Number($('#chance-blue').value) || 0)),
+        purple: Math.max(0, Math.min(100, Number($('#chance-purple').value) || 0)),
+        yellow: Math.max(0, Math.min(100, Number($('#chance-yellow').value) || 0)),
       };
       const total = chances.gray + chances.blue + chances.purple + chances.yellow;
       if (total <= 0) {
@@ -1261,8 +1261,12 @@ function rollPackRarity() {
 }
 
 function pickWeightedFromPool(pool) {
-  const weights = pool.map((c) => Math.max(1, Number(c.chance) || 100));
+  const weights = pool.map((c) => {
+    const v = Number(c.chance == null ? 100 : c.chance);
+    return Math.max(0, Math.min(100, isNaN(v) ? 100 : v));
+  });
   const total = weights.reduce((sum, w) => sum + w, 0);
+  if (total <= 0) return pool[Math.floor(Math.random() * pool.length)];
   let x = Math.random() * total;
   for (let i = 0; i < pool.length; i++) {
     x -= weights[i];
