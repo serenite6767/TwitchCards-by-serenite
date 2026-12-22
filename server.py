@@ -357,6 +357,17 @@ class Room:
         mime = {'webp': 'image/webp', 'png': 'image/png', 'jpg': 'image/jpeg'}.get(ext, 'application/octet-stream')
         return path, mime
 
+    def viewer_user_by_login(self, login):
+        key = str(login or '').strip().lower()
+        if not key:
+            return None
+        with self.state_lock:
+            for sess in self.sessions.values():
+                u = (sess or {}).get('user') or {}
+                if (u.get('login') or '').lower() == key:
+                    return u
+        return None
+
     # ----- Моментальная выдача на сервере (пачка/карта сразу на оверлей, без админки) -----
 
     def _on_twitch_event(self, payload):
@@ -739,7 +750,9 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(401, {'error': 'not logged in'})
                 return
             with room.state_lock:
-                mine = [d for d in room.drops if d.get('user_id') == user.get('id')]
+                lid = (user.get('login') or '').lower()
+                uid_set = {user.get('id'), ('login:' + lid) if lid else None}
+                mine = [d for d in room.drops if d.get('user_id') in uid_set]
             mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
             self._json(200, {'user': user, 'drops': mine[:200]})
             return
@@ -1065,13 +1078,34 @@ class Handler(SimpleHTTPRequestHandler):
             except (TypeError, ValueError):
                 count = 1
             count = max(1, min(50, count))
+            viewer = room.viewer_user_by_login(login)
+            uid = (viewer or {}).get('id') or ('login:' + login)
+            uname = (viewer or {}).get('name') or login
+            opened = 0
+            if room.cards:
+                # подаренная пачка сразу открывается на оверлее (без сайта и без ожидания)
+                for _ in range(count):
+                    try:
+                        if room.server_handle_redeem({
+                            'user_id': uid,
+                            'user_login': login,
+                            'user_name': uname,
+                            'kind': 'pack',
+                            'redemption_id': None,
+                            'reward_id': '',
+                        }):
+                            opened += 1
+                    except Exception:
+                        pass
+            if opened:
+                self._json(200, {'ok': True, 'user_login': login, 'packs': room.get_packs(login), 'opened': opened})
+                return
             total = room.add_gift(login, count)
             try:
-                room.chat_bot.send('@%s, тебе подарено пачек карточек: %d — открой на странице: %s'
-                                   % (login, count, viewer_page_url(room.id)))
+                room.chat_bot.send('@%s, тебе подарено пачек карточек: %d' % (login, count))
             except Exception:
                 pass
-            self._json(200, {'ok': True, 'user_login': login, 'packs': total})
+            self._json(200, {'ok': True, 'user_login': login, 'packs': total, 'opened': 0})
             return
         if parsed.path == '/api/packs/open':
             user, _sid = self._current_viewer(room)

@@ -1340,8 +1340,8 @@ function bindTwitch() {
         body: JSON.stringify({ user_login: login, count }),
       });
       const st = $('#gift-status');
-      if (st) st.textContent = `У @${res.user_login} теперь пачек: ${res.packs}`;
-      toast(`Подарено пачек: ${count} зрителю @${res.user_login}`);
+      if (st) st.textContent = res.opened ? `Подарено и открыто на стриме: ${res.opened}` : `У @${res.user_login} теперь пачек: ${res.packs}`;
+      toast(res.opened ? `Подарено пачек: ${res.opened} — открывается на стриме` : `Подарено пачек: ${count} зрителю @${res.user_login}`);
     } catch (err) {
       toast('Не удалось подарить: ' + err.message);
     }
