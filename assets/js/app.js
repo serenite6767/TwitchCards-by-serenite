@@ -93,6 +93,9 @@ async function init() {
   renderOriginWarning();
   bindTwitch();
   applyRoomUi();
+  positionTabPill(false);
+  window.addEventListener('resize', () => positionTabPill(false));
+  window.addEventListener('load', () => positionTabPill(false));
   await handleOAuthHash();
   state.twitch.log = loadDrops();
   renderDrops();
@@ -156,9 +159,26 @@ function setTab(name) {
     t.setAttribute('aria-selected', active ? 'true' : 'false');
   });
   $$('.panel').forEach((p) => p.classList.toggle('is-active', p.id === `panel-${name}`));
+  positionTabPill(true);
   try { history.replaceState(null, '', `#${name}`); } catch { /* file:// в некоторых браузерах */ }
   if (name === 'overlay') updateRelayStatus();
   if (name === 'twitch') renderTwitchPanel();
+}
+
+// Плавно переезжающая «таблетка» под активной вкладкой
+function positionTabPill(animate = true) {
+  const tabs = $('.tabs');
+  const pill = $('#tab-pill');
+  if (!tabs || !pill) return;
+  const active = tabs.querySelector('.tab.is-active');
+  if (!active) return;
+  if (!animate) pill.classList.add('no-anim');
+  pill.style.width = `${active.offsetWidth}px`;
+  pill.style.transform = `translateX(${active.offsetLeft}px)`;
+  pill.style.opacity = '1';
+  if (!animate) {
+    requestAnimationFrame(() => requestAnimationFrame(() => pill.classList.remove('no-anim')));
+  }
 }
 
 // ===== Коллекция =====
@@ -909,8 +929,6 @@ function applyRoomUi() {
   if (preview) preview.src = `overlay.html?preview=1&room=${encodeURIComponent(room)}`;
   const roomEl = $('#room-code');
   if (roomEl) roomEl.textContent = room;
-  const roomTop = $('#room-code-top');
-  if (roomTop) roomTop.textContent = room;
 }
 
 // Возврат после Twitch OAuth (Implicit Flow): в адресе #access_token=...&state=...
