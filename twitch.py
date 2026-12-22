@@ -18,6 +18,7 @@ TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
 API_URL = 'https://api.twitch.tv/helix'
 SCOPES = ['channel:read:redemptions', 'channel:manage:redemptions']
 CHAT_SCOPES = ['chat:read', 'chat:edit']
+DEFAULT_CLIENT_ID = 'wqqptiiouqw7nsyp1vk9b1hl1q3uc4'
 POLL_INTERVAL = 3.0
 
 
@@ -40,7 +41,7 @@ class TwitchIntegration:
 
     def _load(self):
         defaults = {
-            'client_id': '', 'client_secret': '',
+            'client_id': DEFAULT_CLIENT_ID, 'client_secret': '',
             'access_token': '', 'refresh_token': '',
             'user_id': '', 'user_login': '', 'user_name': '',
             'reward_id': '', 'reward_title': '', 'enabled': True,
@@ -51,7 +52,12 @@ class TwitchIntegration:
         try:
             with open(self.config_path, 'r', encoding='utf-8-sig') as f:
                 data = json.load(f)
-            defaults.update({k: v for k, v in data.items() if k in defaults})
+            for k, v in data.items():
+                if k not in defaults:
+                    continue
+                if k == 'client_id' and not str(v or '').strip():
+                    continue  # пустой Client ID не затирает встроенный
+                defaults[k] = v
         except Exception:
             pass
         return defaults
@@ -67,7 +73,11 @@ class TwitchIntegration:
         with self.lock:
             if isinstance(patch, dict):
                 if 'client_id' in patch:
-                    self.config['client_id'] = str(patch.get('client_id') or '').strip()
+                    cid = str(patch.get('client_id') or '').strip()
+                    if cid:
+                        self.config['client_id'] = cid
+                    elif not self.config.get('client_id'):
+                        self.config['client_id'] = DEFAULT_CLIENT_ID
                 if patch.get('client_secret'):
                     self.config['client_secret'] = str(patch['client_secret']).strip()
                 if 'reward_id' in patch:

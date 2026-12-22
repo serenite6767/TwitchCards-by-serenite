@@ -173,19 +173,13 @@
 
       <div class="overlay-grid">
         <div class="glass">
-          <h2>1. Twitch-приложение — нужен только Client ID</h2>
-          <p class="muted small">Создайте приложение в <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">Twitch Developer Console</a> (тип — «Конфиденциально» или «виден всем», не важно). В поле OAuth Redirect URL добавьте адрес ниже (можно и корень сайта — Twitch разрешает до 10 адресов). Client Secret не нужен: авторизация идёт через OAuth Implicit Flow. После сохранения нажмите «Подключить Twitch».</p>
+          <h2>1. Подключение Twitch</h2>
+          <p class="muted small">Client ID уже встроен в сервис — просто нажмите «Подключить Twitch» и разрешите доступ под своим аккаунтом. Client Secret не нужен. (Владельцу сервиса: в приложении Twitch в OAuth Redirect URL должен быть адрес ниже — он уже настроен.)</p>
           <div class="copy-row">
             <code id="twitch-redirect-uri">http://localhost:8080/auth/callback</code>
             <button class="btn" type="button" id="copy-redirect">Копировать</button>
           </div>
-          <div class="fields" style="margin-top:12px">
-            <label class="field"><span>Client ID</span><input id="twitch-client-id" autocomplete="off" spellcheck="false"></label>
-            <label class="field"><span>Client Secret (необязательно)</span><input id="twitch-client-secret" type="password" autocomplete="off" placeholder="можно оставить пустым"></label>
-          </div>
           <div class="field-actions">
-            <button class="btn" type="button" id="twitch-save">Сохранить</button>
-            <button class="btn ghost" type="button" id="twitch-check-client">Проверить Client ID</button>
             <button class="btn primary" type="button" id="twitch-connect">Подключить Twitch</button>
             <button class="btn ghost" type="button" id="twitch-disconnect">Отключить</button>
           </div>
@@ -194,7 +188,7 @@
 
         <div class="glass">
           <h2>2. Награды за баллы (только для партнёров/аффилиатов Twitch)</h2>
-          <p class="muted small">Доступно каналам с партнёркой/аффилиаткой Twitch: создайте награду в панели Twitch (например, «Карточка», 500 баллов) и выберите её здесь. Если канал не аффилиат — блок не нужен: используйте команду в чате из блока «Чат Twitch» ниже.</p>
+          <p class="muted small">Доступно каналам с партнёркой/аффилиаткой Twitch: нажмите «Создать награду» (или выберите созданную этим приложением). Если канал не аффилиат — блок не нужен: карточку выдают командой в чате (!карта).</p>
           <div class="fields">
             <label class="field"><span>Награда</span><select id="twitch-reward"><option value="">— не выбрана —</option></select></label>
           </div>
@@ -226,10 +220,8 @@
 
       <div class="glass" style="margin-top:18px">
         <h2>Бот twitchcardsbot — отвечает зрителям и пишет о выпадениях</h2>
-        <p class="muted small">Общий аккаунт-бот <code>twitchcardsbot</code> (подключается один раз для всего сервера). Нажмите «Подключить бота» и войдите в Twitch под аккаунтом <code>twitchcardsbot</code> (если вы уже под своим — нажмите «Выйти» на странице Twitch). Канал бот берёт сам из подключённого Twitch (блок 1) и автоматически заходит в чат вашего канала после «Подключить Twitch». Совет: добавьте <code>twitchcardsbot</code> модератором канала, чтобы он мог писать при ограничениях чата. Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает всем на команды: <code>!помощь</code>, <code>!мои</code>, кулдаун по <code>!карта</code>, вход по коду из чата.</p>
+        <p class="muted small">Общий бот <code>twitchcardsbot</code> уже настроен сервисом — входить в его аккаунт не нужно. Как только вы нажали «Подключить Twitch», бот сам заходит в чат вашего канала (канал определяется по вашему логину) и работает как Fossabot/Nightbot. Совет: добавьте <code>twitchcardsbot</code> модератором канала, чтобы он мог писать при ограничениях чата. Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает всем на команды: <code>!помощь</code>, <code>!мои</code>, кулдаун по <code>!карта</code>, вход по коду из чата.</p>
         <div class="field-actions">
-          <button class="btn primary" type="button" id="chatbot-connect">Подключить бота</button>
-          <button class="btn ghost" type="button" id="chatbot-disconnect">Отключить бота</button>
           <label class="check inline"><input type="checkbox" id="chatbot-announce" checked><span>Писать в чат о выпадениях</span></label>
           <label class="check inline"><input type="checkbox" id="chatbot-replies" checked><span>Отвечать на команды в чате</span></label>
         </div>

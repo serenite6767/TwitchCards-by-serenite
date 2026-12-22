@@ -804,12 +804,9 @@ function renderTwitchStatus(status) {
     text += status.reward_title ? ` · награда «${status.reward_title}»` : ' · выберите награду справа';
     if (!status.enabled) text += ' · приём выключен';
     el.textContent = text;
-  } else if (status.client_id) {
-    el.dataset.state = 'off';
-    el.textContent = 'Нажмите «Подключить Twitch» — откроется страница Twitch для разрешения доступа (Client Secret не нужен).';
   } else {
     el.dataset.state = 'off';
-    el.textContent = 'Укажите Client ID приложения Twitch (из консоли dev.twitch.tv) и нажмите «Сохранить». Client Secret не нужен.';
+    el.textContent = 'Нажмите «Подключить Twitch» — откроется страница Twitch для разрешения доступа (Client ID уже встроен, Client Secret не нужен).';
   }
   if (status.last_error) {
     el.dataset.state = 'off';
@@ -884,7 +881,7 @@ function renderChatBotStatus(status) {
   }
   if (!status.chat_bot_ready) {
     el.dataset.state = 'off';
-    el.textContent = `Бот ${login} не подключён — нажмите «Подключить бота» и войдите в Twitch под аккаунтом ${login}.`;
+    el.textContent = `Бот ${login} ещё не настроен на сервере (владелец подключает его один раз на странице /owner-bot).`;
     return;
   }
   el.dataset.state = 'off';
@@ -905,10 +902,6 @@ async function renderTwitchPanel() {
     const status = await twitchFetch('api/twitch/status');
     state.twitch.status = status;
     $('#twitch-redirect-uri').textContent = status.oauth_redirect || status.redirect_uri;
-    $('#twitch-client-id').value = status.client_id || '';
-    const secretInput = $('#twitch-client-secret');
-    secretInput.value = '';
-    secretInput.placeholder = status.has_secret ? 'Сохранён (оставьте пустым, чтобы не менять)' : 'Client Secret';
     $('#twitch-enabled').checked = !!status.enabled;
     $('#chatbot-announce').checked = status.chat_announce_enabled !== false;
     $('#chatbot-replies').checked = status.chat_bot_replies !== false;
@@ -1080,61 +1073,11 @@ function bindTwitch() {
     toast(ok ? 'Redirect URL скопирован' : 'Скопируйте адрес вручную');
   });
 
-  const collectPatch = () => {
-    const patch = { client_id: $('#twitch-client-id').value.trim() };
-    const secret = $('#twitch-client-secret').value.trim();
-    if (secret) patch.client_secret = secret;
-    return patch;
-  };
-
-  $('#twitch-save').addEventListener('click', async () => {
-    try {
-      const status = await twitchFetch('api/twitch/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(collectPatch()),
-      });
-      state.twitch.status = status;
-      renderTwitchStatus(status);
-      toast('Сохранено');
-    } catch (err) {
-      toast('Не удалось сохранить: ' + err.message);
-    }
-  });
-
-  $('#twitch-check-client').addEventListener('click', async () => {
-    try {
-      await twitchFetch('api/twitch/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(collectPatch()),
-      });
-      const res = await twitchFetch('api/twitch/check-client');
-      if (res.ok) {
-        toast('Client ID принят Twitch ✓');
-      } else {
-        toast(res.message || 'Client ID не принят Twitch');
-      }
-    } catch (err) {
-      toast('Ошибка проверки: ' + err.message);
-    }
-  });
-
   $('#twitch-connect').addEventListener('click', async () => {
-    const clientId = $('#twitch-client-id').value.trim();
-    if (!clientId) {
-      toast('Укажите Client ID приложения Twitch');
-      return;
-    }
     try {
-      await twitchFetch('api/twitch/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(collectPatch()),
-      });
       const check = await twitchFetch('api/twitch/check-client');
       if (!check.ok) {
-        toast(check.message || 'Client ID не принят Twitch');
+        toast(check.message || 'Twitch недоступен');
         return;
       }
       location.href = 'auth/broadcaster';
@@ -1235,36 +1178,7 @@ function bindTwitch() {
     }
   });
 
-  // --- Бот twitchcardsbot (общий аккаунт для чата) ---
-  $('#chatbot-connect').addEventListener('click', async () => {
-    const clientId = $('#twitch-client-id').value.trim();
-    if (!clientId) {
-      toast('Сначала укажите Client ID в блоке 1');
-      return;
-    }
-    try {
-      await twitchFetch('api/twitch/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(collectPatch()),
-      });
-      location.href = 'auth/chatbot';
-    } catch (err) {
-      toast('Не удалось перейти к Twitch: ' + err.message);
-    }
-  });
-
-  $('#chatbot-disconnect').addEventListener('click', async () => {
-    try {
-      const status = await twitchFetch('api/chat/bot/disconnect', { method: 'POST', body: '{}' });
-      state.twitch.status = status;
-      renderChatBotStatus(status);
-      toast('Бот отключён');
-    } catch (err) {
-      toast('Ошибка: ' + err.message);
-    }
-  });
-
+  // --- Бот twitchcardsbot настраивается владельцем сервиса (страница /owner-bot), стримерам входить в него не нужно ---
   $('#chatbot-announce').addEventListener('change', async (e) => {
     try {
       const status = await twitchFetch('api/twitch/config', {

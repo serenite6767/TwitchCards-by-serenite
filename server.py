@@ -123,7 +123,7 @@ _BOT_SAVED = _load_json(BOT_FILE, {})
 BOT = {
     'login': BOT_LOGIN_DEFAULT,
     'name': _BOT_SAVED.get('name') or '',
-    'access_token': _BOT_SAVED.get('access_token') or '',
+    'access_token': os.environ.get('BOT_ACCESS_TOKEN', '').strip() or _BOT_SAVED.get('access_token') or '',
 }
 BOT_LOCK = threading.Lock()
 
@@ -574,10 +574,25 @@ class Handler(SimpleHTTPRequestHandler):
             sid = room.create_session(user)
             self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
             return
+        # --- настройка общего бота twitchcardsbot (делается владельцем сервиса один раз) ---
+        if parsed.path == '/owner-bot':
+            try:
+                tmp_room = get_room('default')
+                check = tmp_room.twitch.check_client()
+                if not check.get('ok'):
+                    self._html(400, 'Подключение бота недоступно: %s' % check.get('message'))
+                    return
+                target = tmp_room.twitch.build_implicit_auth_url('chatbot')
+            except Exception as exc:
+                self._html(400, 'Не удалось начать подключение бота: %s' % exc)
+                return
+            remember_oauth_state(target, '@owner')
+            self._redirect(target)
+            return
         # --- OAuth редиректы ---
-        if parsed.path in ('/auth/broadcaster', '/auth/viewer', '/auth/chatbot', '/api/twitch/auth'):
+        if parsed.path in ('/auth/broadcaster', '/auth/viewer', '/api/twitch/auth'):
             room = self._room(parsed)
-            mode = {'/auth/broadcaster': 'broadcaster', '/auth/viewer': 'viewer', '/auth/chatbot': 'chatbot'}.get(parsed.path, 'broadcaster')
+            mode = {'/auth/broadcaster': 'broadcaster', '/auth/viewer': 'viewer'}.get(parsed.path, 'broadcaster')
             try:
                 if parsed.path != '/api/twitch/auth':
                     check = room.twitch.check_client()
@@ -645,6 +660,26 @@ class Handler(SimpleHTTPRequestHandler):
             if not room_id:
                 self._json(400, {'error': 'Сессия входа устарела — нажмите кнопку подключения заново'})
                 return
+            if room_id == '@owner':
+                # подключение общего бота twitchcardsbot владельцем сервиса
+                tmp_room = get_room('default')
+                try:
+                    if expected != 'chatbot' or tmp_room.twitch.pop_state_mode(oauth_state) != 'chatbot':
+                        raise ValueError('Сессия устарела — откройте /owner-bot заново')
+                    bot_user = tmp_room.twitch.check_chat_bot_token(token)
+                    if (bot_user.get('login') or '').lower() != BOT_LOGIN_DEFAULT:
+                        raise ValueError('Войдите под аккаунтом %s' % BOT_LOGIN_DEFAULT)
+                    with BOT_LOCK:
+                        BOT['login'] = BOT_LOGIN_DEFAULT
+                        BOT['name'] = bot_user.get('name') or BOT_LOGIN_DEFAULT
+                        BOT['access_token'] = token
+                        bot_save()
+                    notify_all_chat_bots()
+                except Exception as exc:
+                    self._json(400, {'error': str(exc)})
+                    return
+                self._json(200, {'ok': True, 'redirect': '/?room=default#twitch'})
+                return
             room = get_room(room_id)
             if room.twitch.pop_state_mode(oauth_state) != expected:
                 self._json(400, {'error': 'Сессия входа устарела — нажмите кнопку подключения заново'})
@@ -661,18 +696,7 @@ class Handler(SimpleHTTPRequestHandler):
                                set_cookie=viewer_cookie(sid))
                     return
                 else:
-                    bot_user = room.twitch.check_chat_bot_token(token)
-                    if (bot_user.get('login') or '').lower() != BOT_LOGIN_DEFAULT:
-                        raise ValueError(
-                            'Нужен аккаунт %s: на странице Twitch нажмите «Выйти» и войдите под %s'
-                            % (BOT_LOGIN_DEFAULT, BOT_LOGIN_DEFAULT)
-                        )
-                    with BOT_LOCK:
-                        BOT['login'] = BOT_LOGIN_DEFAULT
-                        BOT['name'] = bot_user.get('name') or BOT_LOGIN_DEFAULT
-                        BOT['access_token'] = token
-                        bot_save()
-                    notify_all_chat_bots()
+                    raise ValueError('Бот подключается владельцем сервиса (страница /owner-bot)')
             except Exception as exc:
                 self._json(400, {'error': str(exc)})
                 return
