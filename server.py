@@ -173,6 +173,13 @@ class Room:
             pass
         self.sessions = _load_json(self.sessions_file, {})
         self.drops = _load_json(self.drops_file, [])
+        drops_changed = False
+        for d in self.drops:
+            if isinstance(d, dict) and not d.get('id'):
+                d['id'] = secrets.token_urlsafe(8)
+                drops_changed = True
+        if drops_changed:
+            _save_json(self.drops_file, self.drops)
         self.packs = _load_json(self.packs_file, {})
         self.cards = _load_json(self.cards_file, [])
         self.settings_file = os.path.join(self.dir, 'settings.json')
@@ -240,11 +247,23 @@ class Room:
                 self.login_codes.pop(code, None)
 
     def add_drop(self, entry):
+        if isinstance(entry, dict) and not entry.get('id'):
+            entry['id'] = secrets.token_urlsafe(8)
         with self.state_lock:
             self.drops.append(entry)
             if len(self.drops) > MAX_DROPS_KEPT:
                 del self.drops[:-MAX_DROPS_KEPT]
             _save_json(self.drops_file, self.drops)
+
+    def delete_drop(self, uid_set, drop_id):
+        with self.state_lock:
+            before = len(self.drops)
+            self.drops = [d for d in self.drops if not (d.get('id') == drop_id and d.get('user_id') in uid_set)]
+            removed = before - len(self.drops)
+            if removed:
+                _save_json(self.drops_file, self.drops)
+            mine = [d for d in self.drops if d.get('user_id') in uid_set]
+        return bool(removed), mine
 
     def add_gift(self, login, count):
         key = str(login or '').strip().lower().lstrip('@')
@@ -786,6 +805,28 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             raise ValueError('bad json: %s' % exc)
 
+    def _viewer_delete_drop(self, parsed):
+        """Удалить карточку (выпадение) из инвентаря вошедшего зрителя."""
+        room = self._room(parsed)
+        user, _sid = self._current_viewer(room)
+        if not user:
+            self._json(401, {'error': 'Нужно войти заново'})
+            return
+        try:
+            data = self._read_json()
+        except ValueError as exc:
+            self._json(400, {'error': str(exc)})
+            return
+        drop_id = str((data or {}).get('id') or '')
+        if not drop_id:
+            self._json(400, {'error': 'Не указан id карточки'})
+            return
+        lid = (user.get('login') or '').lower()
+        uid_set = {x for x in (user.get('id'), ('login:' + lid) if lid else '') if x}
+        removed, mine = room.delete_drop(uid_set, drop_id)
+        mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
+        self._json(200, {'ok': bool(removed), 'drops': mine[:200]})
+
     def _long_poll_json(self, relay, parsed):
         qs = parse_qs(parsed.query)
         try:
@@ -841,10 +882,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             with room.state_lock:
                 lid = (user.get('login') or '').lower()
-                uid_set = {user.get('id'), ('login:' + lid) if lid else None}
+                uid_set = {x for x in (user.get('id'), ('login:' + lid) if lid else '') if x}
                 mine = [d for d in room.drops if d.get('user_id') in uid_set]
             mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
             self._json(200, {'user': user, 'drops': mine[:200]})
+            return
+        if parsed.path == '/api/viewer/drops/delete':
+            # Удаление карточки из инвентаря зрителя (метод POST — см. do_POST)
+            self._viewer_delete_drop(parsed)
             return
         if parsed.path == '/api/viewer/packs':
             room = self._room(parsed)
@@ -1100,6 +1145,9 @@ class Handler(SimpleHTTPRequestHandler):
                 room.cleanup_codes()
                 room.login_codes[code] = {'ts': time.time(), 'user': None}
             self._json(200, {'code': code, 'channel': channel, 'ttl': CODE_TTL})
+            return
+        if parsed.path == '/api/viewer/drops/delete':
+            self._viewer_delete_drop(parsed)
             return
         if parsed.path == '/api/viewer/logout':
             _user, sid = self._current_viewer(room)

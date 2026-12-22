@@ -57,8 +57,8 @@ body.ov[data-pos="left"]  .stage { justify-content: flex-start; padding-left: 7v
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  width: clamp(170px, 24vh, 280px);
+  gap: 18px;
+  width: clamp(220px, 32vh, 380px);
   opacity: 0;
   transform: translateY(46px) scale(.86);
   transition: opacity .5s cubic-bezier(.16, 1, .3, 1), transform .5s cubic-bezier(.16, 1, .3, 1);
@@ -243,7 +243,7 @@ body.ov[data-pos="left"]  .stage { justify-content: flex-start; padding-left: 7v
 
 .reveal-name {
   max-width: 100%;
-  font-size: clamp(15px, 2.1vh, 21px);
+  font-size: clamp(17px, 2.5vh, 26px);
   font-weight: 650;
   letter-spacing: .01em;
   color: #fff;
@@ -257,7 +257,7 @@ body.ov[data-pos="left"]  .stage { justify-content: flex-start; padding-left: 7v
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
+  font-size: clamp(12px, 1.6vh, 15px);
   font-weight: 650;
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -266,19 +266,20 @@ body.ov[data-pos="left"]  .stage { justify-content: flex-start; padding-left: 7v
 }
 
 .reveal-by {
-  font-size: 13.5px;
+  font-size: clamp(13px, 1.8vh, 17px);
   font-weight: 550;
   color: rgba(255, 255, 255, .82);
   text-shadow: 0 1px 10px rgba(0, 0, 0, .85);
 }
 
-/* Превью-режим (iframe в админке): тёмная «сцена» вместо прозрачности */
+/* Превью-режим (iframe в админке): тёмная «сцена» вместо прозрачности.
+   Размер карточки тот же (vh от высоты превью), поэтому превью повторяет OBS-масштаб. */
 body.ov.is-preview {
   background:
     radial-gradient(620px 420px at 50% 42%, rgba(91, 147, 255, .09), transparent 70%),
     #111318;
 }
-body.ov.is-preview .reveal { width: clamp(120px, 20vh, 190px); gap: 12px; }
+body.ov.is-preview .reveal { width: clamp(160px, 30vh, 360px); gap: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
   .reveal, .reveal-rays, .reveal-shine, .reveal-particles span { animation-duration: .01s !important; }
@@ -357,7 +358,7 @@ body.ov[data-anim="fade"]  .reveal.is-in .reveal-card { animation: cardFade .5s 
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  width: clamp(180px, 24vh, 260px);
+  width: clamp(210px, 32vh, 360px);
   opacity: 0;
   transform: translateY(60px) scale(.8);
   transition: opacity .45s cubic-bezier(.16, 1, .3, 1), transform .55s cubic-bezier(.18, .89, .28, 1.12);

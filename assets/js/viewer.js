@@ -167,6 +167,15 @@ function renderDrops() {
     badge.append(dot, document.createTextNode(r.label));
     media.appendChild(badge);
 
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'tcard-del';
+    del.dataset.dropId = entry.id || '';
+    del.title = 'Удалить карточку из инвентаря';
+    del.setAttribute('aria-label', 'Удалить карточку из инвентаря');
+    del.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6.5 7l.8 12.1a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/></svg>';
+    media.appendChild(del);
+
     const body = document.createElement('div');
     body.className = 'tcard-body';
     const name = document.createElement('h3');
@@ -272,8 +281,43 @@ async function handleOAuthHash() {
   }
 }
 
+async function onDropDeleteClick(e) {
+  const btn = e.target.closest('.tcard-del');
+  if (!btn || btn.disabled) return;
+  const id = btn.dataset.dropId;
+  if (!id) {
+    toast('Не удалось определить карточку');
+    return;
+  }
+  const cardEl = btn.closest('.tcard');
+  const nameEl = cardEl && cardEl.querySelector('.tcard-name');
+  const name = nameEl ? nameEl.textContent.trim() : 'эту карточку';
+  if (!window.confirm(`Удалить «${name}» из инвентаря? Вернуть карточку будет нельзя.`)) return;
+  btn.disabled = true;
+  try {
+    const res = await api('api/viewer/drops/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    if (res.ok) {
+      state.drops = Array.isArray(res.drops) ? res.drops : state.drops.filter((d) => d.id !== id);
+      renderDrops();
+      toast('Карточка удалена из инвентаря');
+    } else {
+      btn.disabled = false;
+      toast('Карточка уже удалена');
+      loadDrops();
+    }
+  } catch (err) {
+    btn.disabled = false;
+    toast(err.message || 'Не удалось удалить карточку');
+  }
+}
+
 async function init() {
   $('#viewer-logout').addEventListener('click', logout);
+  $('#viewer-grid').addEventListener('click', onDropDeleteClick);
   $('#viewer-login-btn').addEventListener('click', () => {
     location.href = 'auth/viewer?room=' + encodeURIComponent(ROOM);
   });

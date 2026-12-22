@@ -605,7 +605,7 @@ img { display: block; max-width: 100%; }
 /* ===== Оверлей-панель ===== */
 .overlay-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -626,15 +626,78 @@ img { display: block; max-width: 100%; }
 }
 .glass h2:first-child { margin-top: 0; }
 
-/* Карточки-секции вкладки «Оверлей» */
-.ov-col {
+/* Вкладка «Оверлей»: большое превью сверху, настройки — отдельным блоком ниже (со своей прокруткой) */
+.ov-side { width: 100%; }
+.ov-side .preview-frame { aspect-ratio: 16 / 9; max-height: 78vh; }
+
+.ov-settings {
+  margin-top: 18px;
+  padding: 0;
+  overflow: hidden;
+}
+.ov-settings-head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.glass .ov-settings-head h2 { margin: 0; }
+.ov-settings-head .muted.small { margin-top: 4px; }
+.ov-scroll-hint {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.ov-settings-scroll {
+  max-height: 72vh;
+  overflow-y: auto;
+  padding: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  overscroll-behavior: contain;
+}
+.ov-settings-scroll::-webkit-scrollbar { width: 10px; }
+.ov-settings-scroll::-webkit-scrollbar-track { background: transparent; }
+.ov-settings-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 3px solid var(--surface);
+}
+.ov-settings-scroll::-webkit-scrollbar-thumb:hover { background: #3d4250; }
+
+.ov-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.ov-cards .ov-section.wide { grid-column: 1 / -1; }
+.ov-cards .ov-section {
+  padding: 16px 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+/* Старая сетка настроек (используется в других местах при необходимости) */
+.ov-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   min-width: 0;
 }
-.ov-side { min-width: 0; }
-.ov-sticky { position: sticky; top: 92px; }
+.ov-col .ov-section.wide { grid-column: 1 / -1; }
 
 .ov-section { padding: 18px 20px; }
 .ov-head {
@@ -645,6 +708,7 @@ img { display: block; max-width: 100%; }
   margin-bottom: 12px;
 }
 .glass .ov-head h2 { margin: 0; }
+.ov-section .ov-head h2 { margin: 0; }
 .ov-head + .fields, .ov-head + .copy-row, .ov-head + .preview-frame { margin-top: 0; }
 
 .ov-subhead {
@@ -801,8 +865,7 @@ img { display: block; max-width: 100%; }
 
 /* ===== Адаптив ===== */
 @media (max-width: 1000px) {
-  .overlay-grid { grid-template-columns: 1fr; }
-  .ov-sticky { position: static; }
+  .ov-col, .ov-cards { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
   .overlay-grid { grid-template-columns: 1fr; }
@@ -817,6 +880,9 @@ img { display: block; max-width: 100%; }
 @media (max-width: 640px) {
   .card-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
   .ov-section { padding: 16px; }
+  .ov-settings-head { padding: 14px 16px; }
+  .ov-scroll-hint { display: none; }
+  .ov-settings-scroll { padding: 12px; max-height: 78vh; }
   .fields.chances-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .copy-row { flex-wrap: wrap; }
   .copy-row code { flex: 1 1 100%; }

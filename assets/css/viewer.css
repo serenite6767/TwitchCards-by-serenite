@@ -68,6 +68,32 @@
   white-space: nowrap;
 }
 
+/* Кнопка удаления карточки из инвентаря зрителя */
+.tcard-del {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 8px;
+  background: rgba(10, 11, 14, .66);
+  color: rgba(255, 255, 255, .78);
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity .15s ease, background .15s ease, color .15s ease, border-color .15s ease;
+}
+.tcard:hover .tcard-del,
+.tcard-del:focus-visible { opacity: 1; }
+.tcard-del:hover { color: #ff6b6b; border-color: rgba(255, 107, 107, .5); background: rgba(255, 107, 107, .12); }
+.tcard-del:disabled { opacity: .4; cursor: default; }
+@media (hover: none) { .tcard-del { opacity: 1; } }
+
 /* Подаренные пачки на странице зрителя */
 .pack-box {
   display: flex;
