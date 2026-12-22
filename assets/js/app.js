@@ -1080,7 +1080,7 @@ function bindTwitch() {
         toast(check.message || 'Twitch недоступен');
         return;
       }
-      location.href = 'auth/broadcaster';
+      location.href = window.TCWithRoom ? window.TCWithRoom('auth/broadcaster') : 'auth/broadcaster';
     } catch (err) {
       toast('Не удалось перейти к Twitch: ' + err.message);
     }
