@@ -8,6 +8,7 @@
 """
 import json
 import os
+import random
 import re
 import secrets
 import shutil
@@ -39,6 +40,10 @@ REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://local
 OAUTH_REDIRECT = REDIRECT_URI
 CODE_TTL = 600
 MAX_DROPS_KEPT = 300
+PACK_SIZE = 5
+PACK_WEIGHTS = {'gray': 65, 'blue': 25, 'purple': 8, 'yellow': 2}
+RARITY_LABELS = {'gray': 'Серая', 'blue': 'Синяя', 'purple': 'Фиолетовая', 'yellow': 'Жёлтая'}
+PACK_CARD_DURATION = 3.5
 
 
 class Relay:
@@ -156,7 +161,7 @@ class Room:
         cfg_path = os.path.join(self.dir, 'twitch_config.json')
         self.twitch = TwitchIntegration(
             cfg_path, REDIRECT_URI,
-            self.twitch_events.publish, implicit_redirect_uri=OAUTH_REDIRECT)
+            self._on_twitch_event, implicit_redirect_uri=OAUTH_REDIRECT)
         self.sessions_file = os.path.join(self.dir, 'viewer_sessions.json')
         self.drops_file = os.path.join(self.dir, 'viewer_drops.json')
         self.packs_file = os.path.join(self.dir, 'viewer_packs.json')
@@ -351,6 +356,100 @@ class Room:
             return None, None
         mime = {'webp': 'image/webp', 'png': 'image/png', 'jpg': 'image/jpeg'}.get(ext, 'application/octet-stream')
         return path, mime
+
+    # ----- Моментальная выдача на сервере (пачка/карта сразу на оверлей, без админки) -----
+
+    def _on_twitch_event(self, payload):
+        """События погашения наград: если коллекция есть на сервере — обрабатываем сразу здесь."""
+        try:
+            if payload.get('type') == 'twitch-redeem' and payload.get('redemption'):
+                if self.cards:
+                    self.server_handle_redeem(payload.get('redemption') or {})
+                    return
+        except Exception:
+            pass
+        self.twitch_events.publish(payload)
+
+    def _roll_rarity(self, cards):
+        present = {c.get('rarity') for c in cards}
+        entries = [(r, w) for r, w in PACK_WEIGHTS.items() if r in present]
+        if not entries:
+            return None
+        total = sum(w for _, w in entries)
+        x = random.uniform(0, total)
+        for r, w in entries:
+            x -= w
+            if x <= 0:
+                return r
+        return entries[-1][0]
+
+    def _server_drop(self, user_id, user_login, user_name, card):
+        if not user_id:
+            return
+        self.add_drop({
+            'user_id': user_id,
+            'user_login': user_login,
+            'user_name': user_name,
+            'card': {
+                'id': card.get('id') or '',
+                'name': card.get('name') or '',
+                'rarity': card.get('rarity') or 'gray',
+                'image': card.get('image') or '',
+            },
+            'ts': int(time.time()),
+        })
+
+    def _server_announce(self, text):
+        try:
+            with self.twitch.lock:
+                enabled = bool(self.twitch.config.get('chat_announce_enabled', True))
+            if enabled:
+                self.chat_bot.send(text)
+        except Exception:
+            pass
+
+    def server_handle_redeem(self, r):
+        cards = self.cards_public()
+        if not cards:
+            return False
+        pool_cards = [{'id': c['id'], 'name': c['name'], 'rarity': c['rarity'], 'image': c['image']} for c in cards]
+        name = r.get('user_name') or r.get('user_login') or 'Зритель'
+        user_id = r.get('user_id') or ''
+        user_login = r.get('user_login') or ''
+        mention = '@' + user_login if user_login else name
+        kind = r.get('kind') or 'card'
+        if kind == 'pack':
+            picked = []
+            for _ in range(PACK_SIZE):
+                rarity = self._roll_rarity(pool_cards)
+                pool = [c for c in pool_cards if c['rarity'] == rarity] or pool_cards
+                picked.append(dict(random.choice(pool)))
+            self.relay.publish({
+                'type': 'pack',
+                'user': name,
+                'login': user_login,
+                'duration': PACK_CARD_DURATION,
+                'holdMs': 1600,
+                'cards': picked,
+            })
+            for c in picked:
+                self._server_drop(user_id, user_login, name, c)
+            preview = ', '.join('«%s» (%s)' % (c['name'], RARITY_LABELS.get(c['rarity'], '')) for c in picked)
+            self._server_announce('%s открывает пачку из %d карт: %s' % (mention, len(picked), preview))
+        else:
+            c = dict(random.choice(pool_cards))
+            self.relay.publish({
+                'type': 'reveal',
+                'card': {'id': c['id'], 'name': c['name'], 'rarity': c['rarity'], 'image': c['image'], 'by': name},
+            })
+            self._server_drop(user_id, user_login, name, c)
+            self._server_announce('%s выбивает карточку «%s» · %s' % (mention, c['name'], RARITY_LABELS.get(c['rarity'], '')))
+        if r.get('redemption_id'):
+            try:
+                self.twitch.fulfill(r['redemption_id'], r.get('reward_id') or None)
+            except Exception:
+                pass
+        return True
 
     def status(self):
         st = self.twitch.public_status()
@@ -982,19 +1081,32 @@ class Handler(SimpleHTTPRequestHandler):
             if not room.take_pack(user.get('login')):
                 self._json(400, {'error': 'У тебя нет пачек для открытия'})
                 return
-            room.twitch_events.publish({
-                'type': 'pack-open',
-                'redemption': {
-                    'redemption_id': None,
-                    'reward_id': '',
-                    'kind': 'pack',
+            handled = False
+            try:
+                handled = room.server_handle_redeem({
                     'user_id': user.get('id') or '',
                     'user_login': user.get('login') or '',
                     'user_name': user.get('name') or user.get('login') or 'Зритель',
-                    'reward_title': 'Подаренная пачка',
-                    'redeemed_at': '',
-                },
-            })
+                    'kind': 'pack',
+                    'redemption_id': None,
+                    'reward_id': '',
+                })
+            except Exception:
+                handled = False
+            if not handled:
+                room.twitch_events.publish({
+                    'type': 'pack-open',
+                    'redemption': {
+                        'redemption_id': None,
+                        'reward_id': '',
+                        'kind': 'pack',
+                        'user_id': user.get('id') or '',
+                        'user_login': user.get('login') or '',
+                        'user_name': user.get('name') or user.get('login') or 'Зритель',
+                        'reward_title': 'Подаренная пачка',
+                        'redeemed_at': '',
+                    },
+                })
             self._json(200, {'ok': True, 'packs': room.get_packs(user.get('login'))})
             return
         if parsed.path == '/api/chat/bot/disconnect':

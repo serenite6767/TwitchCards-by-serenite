@@ -220,6 +220,7 @@ async function openPack() {
     state.packs = Number(res.packs) || 0;
     renderPacks();
     toast('Пачка открывается — смотри на стрим!');
+    await loadDrops();
     setTimeout(loadDrops, 1500);
     setTimeout(loadDrops, 8000);
     setTimeout(loadDrops, 16000);
