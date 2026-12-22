@@ -27,20 +27,7 @@
 
       <div class="viewer-login-start" id="viewer-login-start">
         <button class="btn primary viewer-login-btn" type="button" id="viewer-login-btn">Войти через Twitch</button>
-        <button class="btn ghost viewer-login-btn" type="button" id="viewer-code-login-btn">Войти по коду из чата</button>
         <p class="viewer-error" id="viewer-login-error" hidden></p>
-      </div>
-
-      <div class="viewer-login-code" id="viewer-login-code" hidden>
-        <p class="muted">Напишите этот код в чат канала — вход подтвердится автоматически:</p>
-        <div class="viewer-code" id="viewer-code">------</div>
-        <ol class="viewer-steps">
-          <li>Откройте <a id="viewer-chat-link" href="#" target="_blank" rel="noopener">чат канала на Twitch</a>.</li>
-          <li>Отправьте в чат сообщение с кодом выше (можно просто код).</li>
-          <li>Страница сама откроет ваши карточки после подтверждения.</li>
-        </ol>
-        <p class="viewer-status" id="viewer-login-status-text">Ждём сообщение в чате…</p>
-        <button class="btn ghost" type="button" id="viewer-login-cancel">Отмена</button>
       </div>
     </section>
 
@@ -70,6 +57,39 @@
       </div>
     </section>
   </main>
+
+  <div class="modal-backdrop card-modal-backdrop" id="card-modal" hidden>
+    <div class="modal card-modal" role="dialog" aria-modal="true" aria-labelledby="card-modal-name">
+      <button class="icon-btn card-modal-close" type="button" id="card-modal-close" title="Закрыть" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="card-modal-body">
+        <div class="card-modal-media">
+          <img id="card-modal-img" src="" alt="">
+        </div>
+        <div class="card-modal-info">
+          <span class="card-modal-rarity" id="card-modal-rarity"></span>
+          <h2 id="card-modal-name">Карточка</h2>
+          <p class="card-modal-desc" id="card-modal-desc"></p>
+          <dl class="card-modal-stats">
+            <div class="card-stat">
+              <dt>Редкость</dt>
+              <dd id="card-modal-rarity-text"></dd>
+            </div>
+            <div class="card-stat">
+              <dt>Повторки</dt>
+              <dd id="card-modal-dups"></dd>
+            </div>
+            <div class="card-stat">
+              <dt>Шанс выпадения</dt>
+              <dd id="card-modal-chance"></dd>
+            </div>
+          </dl>
+          <p class="muted small" id="card-modal-chance-note"></p>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="assets/js/store.js"></script>

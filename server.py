@@ -38,7 +38,6 @@ KEEP_MESSAGES = 30
 POLL_TIMEOUT = 20.0
 REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://localhost:%d/auth/callback' % PORT)
 OAUTH_REDIRECT = REDIRECT_URI
-CODE_TTL = 600
 MAX_DROPS_KEPT = 300
 PACK_SIZE = 5
 DEFAULT_CHANCES = {'gray': 70, 'blue': 20, 'purple': 8, 'yellow': 2}
@@ -106,11 +105,6 @@ def parse_cookies(header):
 
 def viewer_cookie(sid):
     return 'tc_viewer=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' % sid
-
-
-def make_login_code():
-    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-    return ''.join(secrets.choice(alphabet) for _ in range(6))
 
 
 ROOM_RE = re.compile(r'[^a-z0-9_-]')
@@ -185,7 +179,6 @@ class Room:
         self.settings_file = os.path.join(self.dir, 'settings.json')
         self.settings = _load_json(self.settings_file, {})
         self.chances = self._normalize_chances(self.settings.get('rarity_chances'))
-        self.login_codes = {}
         self.chat_cooldowns = {}
         self.chat_connected = False
         self.chat_info = 'Канал не указан'
@@ -239,13 +232,6 @@ class Room:
             self.sessions.pop(sid, None)
             _save_json(self.sessions_file, self.sessions)
 
-    def cleanup_codes(self):
-        now = time.time()
-        for code in list(self.login_codes.keys()):
-            entry = self.login_codes.get(code)
-            if not entry or now - entry.get('ts', 0) > CODE_TTL:
-                self.login_codes.pop(code, None)
-
     def add_drop(self, entry):
         if isinstance(entry, dict) and not entry.get('id'):
             entry['id'] = secrets.token_urlsafe(8)
@@ -254,16 +240,6 @@ class Room:
             if len(self.drops) > MAX_DROPS_KEPT:
                 del self.drops[:-MAX_DROPS_KEPT]
             _save_json(self.drops_file, self.drops)
-
-    def delete_drop(self, uid_set, drop_id):
-        with self.state_lock:
-            before = len(self.drops)
-            self.drops = [d for d in self.drops if not (d.get('id') == drop_id and d.get('user_id') in uid_set)]
-            removed = before - len(self.drops)
-            if removed:
-                _save_json(self.drops_file, self.drops)
-            mine = [d for d in self.drops if d.get('user_id') in uid_set]
-        return bool(removed), mine
 
     def add_gift(self, login, count):
         key = str(login or '').strip().lower().lstrip('@')
@@ -328,6 +304,7 @@ class Room:
             chance = max(0, min(100, int(round(float(card.get('chance', 100))))))
         except (TypeError, ValueError):
             chance = 100
+        description = str(card.get('description') or '').strip()[:500]
         with self.state_lock:
             if raw:
                 try:
@@ -335,7 +312,8 @@ class Room:
                         f.write(raw)
                 except OSError:
                     pass
-            entry = {'id': cid, 'name': name, 'rarity': rarity, 'ext': ext, 'createdAt': created, 'chance': chance}
+            entry = {'id': cid, 'name': name, 'rarity': rarity, 'ext': ext, 'createdAt': created,
+                     'chance': chance, 'description': description}
             self.cards = [c for c in self.cards if c.get('id') != cid]
             self.cards.append(entry)
             _save_json(self.cards_file, self.cards)
@@ -361,6 +339,8 @@ class Room:
                     entry['chance'] = max(0, min(100, int(round(float(patch.get('chance'))))))
                 except (TypeError, ValueError):
                     pass
+            if 'description' in patch:
+                entry['description'] = str(patch.get('description') or '').strip()[:500]
             _save_json(self.cards_file, self.cards)
             return dict(entry)
 
@@ -393,6 +373,7 @@ class Room:
                 'rarity': c.get('rarity') or 'gray',
                 'createdAt': c.get('createdAt') or 0,
                 'chance': ch,
+                'description': c.get('description') or '',
                 'image': '/api/card-image?room=%s&id=%s' % (self.id, c.get('id')),
             })
         return out
@@ -486,6 +467,7 @@ class Room:
                 'name': card.get('name') or '',
                 'rarity': card.get('rarity') or 'gray',
                 'image': card.get('image') or '',
+                'description': card.get('description') or '',
             },
             'ts': int(time.time()),
         })
@@ -529,7 +511,8 @@ class Room:
             except (TypeError, ValueError):
                 ch = 100
             pool_cards.append({'id': c['id'], 'name': c['name'], 'rarity': c['rarity'],
-                               'chance': ch, 'image': c['image']})
+                               'chance': ch, 'image': c['image'],
+                               'description': c.get('description') or ''})
         name = r.get('user_name') or r.get('user_login') or 'Зритель'
         user_id = r.get('user_id') or ''
         user_login = r.get('user_login') or ''
@@ -661,24 +644,10 @@ def handle_chat_message(room, msg):
     login = msg.get('login') or ''
     name = msg.get('name') or login or 'Зритель'
     mention = '@' + login if login else name
-    # 1) Вход зрителя: сообщение с кодом из viewer.html
-    tokens = [t.strip('.,!?;:()').upper() for t in text.split()]
-    with room.state_lock:
-        room.cleanup_codes()
-        for token in tokens:
-            entry = room.login_codes.get(token)
-            if entry and not entry.get('user'):
-                entry['user'] = {
-                    'id': msg.get('user_id') or login or '',
-                    'login': login,
-                    'name': name,
-                }
-                bot_reply(room, '%s, вход подтверждён — твои карточки: %s' % (mention, viewer_page_url(room.id)))
-                return
     low = text.lower()
     words = low.split()
     first = words[0].rstrip('.,!?;:()') if words else ''
-    # 2) Команды-справка — бот отвечает всем (карточки выдаются только за баллы канала)
+    # Команды-справка — бот отвечает всем (карточки выдаются только за баллы канала)
     if first in ('!помощь', '!help', '!команды', '!хелп'):
         bot_reply(room, '%s, команды: !мои — мои карточки; !помощь — эта справка. Карточки выбиваются за баллы канала на стриме.' % mention)
         return
@@ -805,28 +774,6 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             raise ValueError('bad json: %s' % exc)
 
-    def _viewer_delete_drop(self, parsed):
-        """Удалить карточку (выпадение) из инвентаря вошедшего зрителя."""
-        room = self._room(parsed)
-        user, _sid = self._current_viewer(room)
-        if not user:
-            self._json(401, {'error': 'Нужно войти заново'})
-            return
-        try:
-            data = self._read_json()
-        except ValueError as exc:
-            self._json(400, {'error': str(exc)})
-            return
-        drop_id = str((data or {}).get('id') or '')
-        if not drop_id:
-            self._json(400, {'error': 'Не указан id карточки'})
-            return
-        lid = (user.get('login') or '').lower()
-        uid_set = {x for x in (user.get('id'), ('login:' + lid) if lid else '') if x}
-        removed, mine = room.delete_drop(uid_set, drop_id)
-        mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
-        self._json(200, {'ok': bool(removed), 'drops': mine[:200]})
-
     def _long_poll_json(self, relay, parsed):
         qs = parse_qs(parsed.query)
         try:
@@ -887,10 +834,6 @@ class Handler(SimpleHTTPRequestHandler):
             mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
             self._json(200, {'user': user, 'drops': mine[:200]})
             return
-        if parsed.path == '/api/viewer/drops/delete':
-            # Удаление карточки из инвентаря зрителя (метод POST — см. do_POST)
-            self._viewer_delete_drop(parsed)
-            return
         if parsed.path == '/api/viewer/packs':
             room = self._room(parsed)
             user, _sid = self._current_viewer(room)
@@ -898,23 +841,6 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json(401, {'error': 'not logged in'})
                 return
             self._json(200, {'packs': room.get_packs(user.get('login'))})
-            return
-        if parsed.path == '/api/viewer/login-status':
-            room = self._room(parsed)
-            qs = parse_qs(parsed.query)
-            code = (qs.get('code') or [''])[0].strip().upper()
-            user = None
-            with room.state_lock:
-                room.cleanup_codes()
-                entry = room.login_codes.get(code)
-                if entry and entry.get('user'):
-                    user = entry['user']
-                    room.login_codes.pop(code, None)
-            if not user:
-                self._json(200, {'ok': False})
-                return
-            sid = room.create_session(user)
-            self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
             return
         # --- настройка общего бота twitchcardsbot (делается владельцем сервиса один раз) ---
         if parsed.path == '/owner-bot':
@@ -1134,21 +1060,6 @@ class Handler(SimpleHTTPRequestHandler):
             })
             self._json(200, {'ok': True, 'seq': seq})
             return
-        if parsed.path == '/api/viewer/login-code':
-            with room.twitch.lock:
-                channel = (room.twitch.config.get('channel_login') or '').strip().lstrip('#')
-            if not channel:
-                self._json(400, {'error': 'Стример ещё не указал канал Twitch'})
-                return
-            code = make_login_code()
-            with room.state_lock:
-                room.cleanup_codes()
-                room.login_codes[code] = {'ts': time.time(), 'user': None}
-            self._json(200, {'code': code, 'channel': channel, 'ttl': CODE_TTL})
-            return
-        if parsed.path == '/api/viewer/drops/delete':
-            self._viewer_delete_drop(parsed)
-            return
         if parsed.path == '/api/viewer/logout':
             _user, sid = self._current_viewer(room)
             if sid:
@@ -1175,6 +1086,7 @@ class Handler(SimpleHTTPRequestHandler):
                     'name': str(card.get('name') or ''),
                     'rarity': str(card.get('rarity') or 'gray'),
                     'image': str(card.get('image') or ''),
+                    'description': str(card.get('description') or '')[:500],
                 },
                 'ts': int(time.time()),
             })
@@ -1211,7 +1123,7 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError as exc:
                 self._json(400, {'error': str(exc)})
                 return
-            patch = {k: (data or {})[k] for k in ('name', 'rarity', 'chance') if k in (data or {})}
+            patch = {k: (data or {})[k] for k in ('name', 'rarity', 'chance', 'description') if k in (data or {})}
             saved = room.update_card((data or {}).get('id'), patch)
             if not saved:
                 self._json(404, {'error': 'Карточка не найдена на сервере'})

@@ -873,6 +873,20 @@ img { display: block; max-width: 100%; }
   transition: border-color .16s;
 }
 .field input:focus, .field select:focus, .reveal-test select:focus { border-color: var(--border-strong); }
+.field textarea {
+  min-height: 76px;
+  padding: 9px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  outline: none;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+  transition: border-color .16s;
+}
+.field textarea:focus { border-color: var(--border-strong); }
 
 .reveal-test { display: flex; flex-direction: column; gap: 10px; }
 .reveal-test-actions { display: flex; gap: 8px; flex-wrap: wrap; }

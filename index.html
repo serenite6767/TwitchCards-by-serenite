@@ -304,7 +304,7 @@
 
       <div class="glass" style="margin-top:18px">
         <h2>Бот twitchcardsbot — отвечает зрителям и пишет о выпадениях</h2>
-        <p class="muted small">Общий бот <code>twitchcardsbot</code> уже настроен сервисом — входить в его аккаунт не нужно. Как только вы нажали «Подключить Twitch», бот сам заходит в чат вашего канала (канал определяется по вашему логину) и работает как Fossabot/Nightbot. Совет: добавьте <code>twitchcardsbot</code> модератором канала, чтобы он мог писать при ограничениях чата. Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает: <code>!помощь</code> — справка, <code>!мои</code> — ссылка на карточки, подтверждает вход по коду из чата. Карточки выдаются только за баллы канала (награды в блоке 2).</p>
+        <p class="muted small">Общий бот <code>twitchcardsbot</code> уже настроен сервисом — входить в его аккаунт не нужно. Как только вы нажали «Подключить Twitch», бот сам заходит в чат вашего канала (канал определяется по вашему логину) и работает как Fossabot/Nightbot. Совет: добавьте <code>twitchcardsbot</code> модератором канала, чтобы он мог писать при ограничениях чата. Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает: <code>!помощь</code> — справка, <code>!мои</code> — ссылка на карточки. Карточки выдаются только за баллы канала (награды в блоке 2).</p>
         <div class="field-actions">
           <label class="check inline"><input type="checkbox" id="chatbot-announce" checked><span>Писать в чат о выпадениях</span></label>
           <label class="check inline"><input type="checkbox" id="chatbot-replies" checked><span>Отвечать на команды в чате</span></label>
@@ -337,6 +337,7 @@
       <h2 id="edit-modal-title">Редактировать карточку</h2>
       <div class="fields">
         <label class="field"><span>Название</span><input id="edit-name" type="text" maxlength="120" autocomplete="off"></label>
+        <label class="field"><span>Описание</span><textarea id="edit-desc" maxlength="500" rows="3" placeholder="Короткое описание карточки — его увидят зрители, нажав на карточку"></textarea></label>
         <label class="field"><span>Редкость</span>
           <select id="edit-rarity">
             <option value="gray">Обычная</option>
@@ -347,7 +348,7 @@
         </label>
         <label class="field"><span>Шанс, % (0–100)</span><input id="edit-chance" type="number" min="0" max="100" step="1" value="100"></label>
       </div>
-      <p class="muted small">Шанс в процентах (0–100) внутри редкости: доли считаются от суммы шансов карт этой редкости (например 30 и 70 → 30% и 70%); если у всех 0 — выпадают равновероятно. Шансы самих редкостей настраиваются во вкладке «Оверлей».</p>
+      <p class="muted small">Описание видят зрители в характеристиках карточки (клик по карточке в «Моих карточках»). Шанс в процентах (0–100) внутри редкости: доли считаются от суммы шансов карт этой редкости (например 30 и 70 → 30% и 70%); если у всех 0 — выпадают равновероятно. Шансы самих редкостей настраиваются во вкладке «Оверлей».</p>
       <div class="field-actions">
         <button class="btn primary" type="button" id="edit-save">Сохранить</button>
         <button class="btn ghost" type="button" id="edit-cancel">Отмена</button>

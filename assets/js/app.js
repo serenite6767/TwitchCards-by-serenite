@@ -132,7 +132,7 @@ async function syncCardsWithServer() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            cards: localOnly.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt, chance: c.chance == null ? 100 : c.chance })),
+            cards: localOnly.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt, chance: c.chance == null ? 100 : c.chance, description: c.description || '' })),
           }),
         });
         if (Array.isArray(res.cards)) server = res.cards;
@@ -279,7 +279,7 @@ function cardTemplate(card) {
   editBtn.type = 'button';
   editBtn.className = 'icon-btn';
   editBtn.dataset.action = 'edit';
-  editBtn.title = 'Редактировать (название, редкость, шанс)';
+  editBtn.title = 'Редактировать (название, описание, редкость, шанс)';
   editBtn.setAttribute('aria-label', `Редактировать «${card.name}»`);
   editBtn.innerHTML = ICONS.edit;
 
@@ -312,6 +312,8 @@ function bindCollection() {
     if (!card) return;
     editingCardId = card.id;
     $('#edit-name').value = card.name || '';
+    const descEl = $('#edit-desc');
+    if (descEl) descEl.value = card.description || '';
     $('#edit-rarity').value = card.rarity || 'gray';
     $('#edit-chance').value = card.chance == null ? 100 : card.chance;
     $('#edit-modal').hidden = false;
@@ -333,16 +335,19 @@ function bindCollection() {
     const name = $('#edit-name').value.trim() || 'Без названия';
     const rarity = $('#edit-rarity').value || 'gray';
     const chance = Math.max(0, Math.min(100, Math.round(Number($('#edit-chance').value) || 0)));
+    const descEl = $('#edit-desc');
+    const description = descEl ? descEl.value.trim().slice(0, 500) : (card.description || '');
     card.name = name;
     card.rarity = rarity;
     card.chance = chance;
+    card.description = description;
     try { await updateCard(card); } catch { /* локально не сохранилось — не критично */ }
     if (twitchServerAvailable()) {
       try {
         await twitchFetch('api/cards/update', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: card.id, name, rarity, chance }),
+          body: JSON.stringify({ id: card.id, name, rarity, chance, description }),
         });
       } catch { /* оффлайн/ещё не на сервере — уедет при следующей синхронизации */ }
     }
@@ -628,6 +633,7 @@ async function commitQueue() {
       rarity: item.rarity,
       image: item.image,
       createdAt: now + (ready.length - idx),
+      description: '',
     }));
 
     await addCards(cards);
@@ -637,7 +643,7 @@ async function commitQueue() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          cards: cards.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt, chance: c.chance == null ? 100 : c.chance })),
+          cards: cards.map((c) => ({ id: c.id, name: c.name, rarity: c.rarity, image: c.image, createdAt: c.createdAt, chance: c.chance == null ? 100 : c.chance, description: c.description || '' })),
         }),
       });
     } catch { /* сервер недоступен — останется локально и догрузится позже */ }
