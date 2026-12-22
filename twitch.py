@@ -217,6 +217,53 @@ class TwitchIntegration:
         return self._http_json('GET', 'https://id.twitch.tv/oauth2/validate',
                                headers={'Authorization': 'OAuth ' + access_token})
 
+    def check_client(self):
+        """Проверить Client ID запросом к authorize-эндпоинту Twitch (без перехода по редиректу)."""
+        with self.lock:
+            client_id = self.config.get('client_id', '')
+        if not client_id:
+            return {'ok': False, 'status': 0, 'message': 'Client ID не указан'}
+        params = {
+            'client_id': client_id,
+            'redirect_uri': self.implicit_redirect_uri,
+            'response_type': 'token',
+            'state': 'check',
+        }
+        url = AUTH_URL + '?' + urllib.parse.urlencode(params)
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(NoRedirect)
+        req = urllib.request.Request(url, headers={'User-Agent': 'TwitchCards'})
+        try:
+            with opener.open(req, timeout=15) as resp:
+                return {'ok': True, 'status': resp.status, 'message': 'Client ID принят Twitch'}
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            body = ''
+            try:
+                body = exc.read().decode('utf-8', 'replace')[:300]
+            except Exception:
+                pass
+            if code in (301, 302, 303, 307, 308):
+                return {'ok': True, 'status': code, 'message': 'Client ID принят Twitch'}
+            if code == 400:
+                msg = 'Twitch отклонил Client ID — проверьте, что скопировали его кнопкой в консоли Twitch'
+                try:
+                    data = json.loads(body)
+                    if data.get('message'):
+                        msg = 'Twitch: %s' % data['message']
+                        if data['message'] == 'invalid client':
+                            msg += ' — скопируйте Client ID кнопкой «Копировать» в консоли Twitch (символы 0/o, 1/l легко перепутать)'
+                except Exception:
+                    pass
+                return {'ok': False, 'status': code, 'message': msg}
+            return {'ok': False, 'status': code, 'message': body or ('HTTP %s' % code)}
+        except Exception as exc:
+            return {'ok': False, 'status': 0, 'message': 'Не удалось проверить: %s' % exc}
+
     def accept_broadcaster_token(self, access_token):
         """Принять токен стримера из Implicit Flow (Client Secret не нужен)."""
         with self.lock:

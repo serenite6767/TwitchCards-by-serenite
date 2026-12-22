@@ -312,6 +312,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == '/api/twitch/status':
             self._json(200, twitch_status())
             return
+        if parsed.path == '/api/twitch/check-client':
+            self._json(200, TWITCH.check_client())
+            return
         if parsed.path == '/api/twitch/events':
             self._long_poll_json(TWITCH_EVENTS, parsed)
             return
@@ -364,6 +367,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/auth/broadcaster':
             try:
+                check = TWITCH.check_client()
+                if not check.get('ok'):
+                    self._html(400, 'Подключение Twitch недоступно: %s' % check.get('message'))
+                    return
                 target = TWITCH.build_implicit_auth_url('broadcaster')
             except Exception as exc:
                 self._html(400, 'Не удалось начать подключение Twitch: %s' % exc)
@@ -372,6 +379,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/auth/viewer':
             try:
+                check = TWITCH.check_client()
+                if not check.get('ok'):
+                    self._html(400, 'Вход через Twitch недоступен: %s' % check.get('message'))
+                    return
                 target = TWITCH.build_implicit_auth_url('viewer')
             except Exception as exc:
                 self._html(400, 'Не удалось начать вход через Twitch: %s' % exc)

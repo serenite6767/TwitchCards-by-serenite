@@ -1016,6 +1016,24 @@ function bindTwitch() {
     }
   });
 
+  $('#twitch-check-client').addEventListener('click', async () => {
+    try {
+      await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(collectPatch()),
+      });
+      const res = await twitchFetch('api/twitch/check-client');
+      if (res.ok) {
+        toast('Client ID принят Twitch ✓');
+      } else {
+        toast(res.message || 'Client ID не принят Twitch');
+      }
+    } catch (err) {
+      toast('Ошибка проверки: ' + err.message);
+    }
+  });
+
   $('#twitch-connect').addEventListener('click', async () => {
     const clientId = $('#twitch-client-id').value.trim();
     if (!clientId) {
@@ -1028,6 +1046,11 @@ function bindTwitch() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(collectPatch()),
       });
+      const check = await twitchFetch('api/twitch/check-client');
+      if (!check.ok) {
+        toast(check.message || 'Client ID не принят Twitch');
+        return;
+      }
       location.href = 'auth/broadcaster';
     } catch (err) {
       toast('Не удалось перейти к Twitch: ' + err.message);
