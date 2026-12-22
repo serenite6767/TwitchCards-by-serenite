@@ -161,7 +161,7 @@
       <div class="section-head">
         <div>
           <h1>Twitch</h1>
-          <p class="muted">Чат Twitch: вход зрителей по коду и выдача карточек командой (Client ID не нужен). Награды за баллы — опционально.</p>
+          <p class="muted">Подключите Twitch — бот <code>twitchcardsbot</code> сам зайдёт в чат вашего канала. Вход зрителей через Twitch и команда <code>!карта</code> работают автоматически; награды за баллы — опционально.</p>
         </div>
         <a class="btn" href="viewer.html" target="_blank" rel="noopener">Страница зрителя ↗</a>
       </div>
@@ -225,31 +225,8 @@
       </div>
 
       <div class="glass" style="margin-top:18px">
-        <h2>Чат Twitch — вход зрителей и команда выдачи (без Client ID)</h2>
-        <p class="muted small">Сервер сам анонимно читает чат вашего канала. Укажите логин канала: на странице <a href="viewer.html" target="_blank" rel="noopener">viewer.html</a> зритель получает код и пишет его в чат («Войти через Twitch»), а команда из чата (например <code>!карта</code>) выдаёт случайную карточку. Client ID и Client Secret для этого не нужны.</p>
-        <div class="fields">
-          <label class="field"><span>Канал Twitch (логин)</span><input id="chat-channel" autocomplete="off" spellcheck="false" placeholder="например serenite"></label>
-          <label class="field"><span>Команда выдачи карточки</span><input id="chat-command" autocomplete="off" spellcheck="false" placeholder="!карта"></label>
-          <label class="field"><span>Кулдаун на зрителя, сек</span><input id="chat-cooldown" type="number" min="0" max="3600" step="1" value="60"></label>
-        </div>
-        <div class="field-actions">
-          <button class="btn primary" type="button" id="chat-save">Сохранить чат</button>
-          <label class="check inline"><input type="checkbox" id="chat-enabled" checked><span>Выдавать карточки по команде из чата</span></label>
-        </div>
-        <p class="relay-status" id="chat-status">Проверяем…</p>
-        <h2>Проверка чата</h2>
-        <div class="fields">
-          <label class="field"><span>Текст сообщения (код входа или команда)</span><input id="chat-test-text" placeholder="!карта"></label>
-          <label class="field"><span>Ник зрителя</span><input id="chat-test-login" value="testuser"></label>
-        </div>
-        <div class="field-actions">
-          <button class="btn" type="button" id="chat-test-send">Отправить тестовое сообщение</button>
-        </div>
-      </div>
-
-      <div class="glass" style="margin-top:18px">
-        <h2>Бот для чата — отвечает зрителям и пишет о выпадениях</h2>
-        <p class="muted small">Рекомендуется <strong>отдельный аккаунт-бот</strong>: создайте обычный аккаунт Twitch (например, <code>serenite_bot</code>), добавьте его модератором своего канала. Затем нажмите «Подключить бота» и войдите в Twitch под этим аккаунтом (если вы уже под своим — нажмите «Выйти» на странице Twitch и войдите как бот). Client Secret не нужен — только Client ID из блока 1; канал берётся из блока «Чат Twitch». Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает всем на команды: <code>!помощь</code>, <code>!мои</code>, а также подсказывает кулдаун по <code>!карта</code>.</p>
+        <h2>Бот twitchcardsbot — отвечает зрителям и пишет о выпадениях</h2>
+        <p class="muted small">Общий аккаунт-бот <code>twitchcardsbot</code> (подключается один раз для всего сервера). Нажмите «Подключить бота» и войдите в Twitch под аккаунтом <code>twitchcardsbot</code> (если вы уже под своим — нажмите «Выйти» на странице Twitch). Канал бот берёт сам из подключённого Twitch (блок 1) и автоматически заходит в чат вашего канала после «Подключить Twitch». Совет: добавьте <code>twitchcardsbot</code> модератором канала, чтобы он мог писать при ограничениях чата. Бот пишет о выпадениях (<code>@ник выбивает карточку «…» · редкость</code>) и отвечает всем на команды: <code>!помощь</code>, <code>!мои</code>, кулдаун по <code>!карта</code>, вход по коду из чата.</p>
         <div class="field-actions">
           <button class="btn primary" type="button" id="chatbot-connect">Подключить бота</button>
           <button class="btn ghost" type="button" id="chatbot-disconnect">Отключить бота</button>

@@ -871,16 +871,24 @@ function renderChatBotStatus(status) {
     el.textContent = 'Сервер server.py не запущен — бот недоступен.';
     return;
   }
+  const login = status.chat_bot_login || 'twitchcardsbot';
   if (status.chat_bot_connected) {
     el.dataset.state = 'on';
-    el.textContent = `Бот в чате как ${status.chat_bot_name || status.chat_bot_login} — объявления о выпадениях пишутся в чат.`;
-  } else if (status.chat_bot_login) {
-    el.dataset.state = 'off';
-    el.textContent = `Бот (${status.chat_bot_login}) не в чате: ${status.chat_bot_info || 'подключение…'}${status.channel_login ? '' : ' · укажите канал в блоке «Чат Twitch»'}`;
-  } else {
-    el.dataset.state = 'off';
-    el.textContent = 'Бот не подключён — нажмите «Подключить бота» (понадобится Client ID из блока 1).';
+    el.textContent = `Бот ${login} в чате${status.channel_login ? ' #' + status.channel_login : ''} — отвечает зрителям и пишет о выпадениях.`;
+    return;
   }
+  if (!status.connected) {
+    el.dataset.state = 'off';
+    el.textContent = `Сначала нажмите «Подключить Twitch» в блоке 1 — бот ${login} сам зайдёт в чат вашего канала.`;
+    return;
+  }
+  if (!status.chat_bot_ready) {
+    el.dataset.state = 'off';
+    el.textContent = `Бот ${login} не подключён — нажмите «Подключить бота» и войдите в Twitch под аккаунтом ${login}.`;
+    return;
+  }
+  el.dataset.state = 'off';
+  el.textContent = `Бот ${login} подключается к чату${status.channel_login ? ' #' + status.channel_login : ''}: ${status.chat_bot_info || 'подключение…'}`;
 }
 
 async function renderTwitchPanel() {
@@ -902,10 +910,6 @@ async function renderTwitchPanel() {
     secretInput.value = '';
     secretInput.placeholder = status.has_secret ? 'Сохранён (оставьте пустым, чтобы не менять)' : 'Client Secret';
     $('#twitch-enabled').checked = !!status.enabled;
-    $('#chat-channel').value = status.channel_login || '';
-    $('#chat-command').value = status.chat_command || '';
-    $('#chat-cooldown').value = (status.chat_cooldown === undefined || status.chat_cooldown === null) ? 60 : status.chat_cooldown;
-    $('#chat-enabled').checked = status.chat_enabled !== false;
     $('#chatbot-announce').checked = status.chat_announce_enabled !== false;
     $('#chatbot-replies').checked = status.chat_bot_replies !== false;
     renderRewards(status.rewards || [], status.reward_id);
@@ -1231,47 +1235,7 @@ function bindTwitch() {
     }
   });
 
-  // --- Чат Twitch (вход зрителей и команда выдачи) ---
-  $('#chat-save').addEventListener('click', async () => {
-    try {
-      const status = await twitchFetch('api/twitch/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          channel_login: $('#chat-channel').value.trim(),
-          chat_command: $('#chat-command').value.trim(),
-          chat_cooldown: Number($('#chat-cooldown').value) || 0,
-          chat_enabled: $('#chat-enabled').checked,
-        }),
-      });
-      state.twitch.status = status;
-      $('#chat-channel').value = status.channel_login || '';
-      $('#chat-command').value = status.chat_command || '';
-      $('#chat-cooldown').value = status.chat_cooldown;
-      renderChatStatus(status);
-      toast(status.channel_login ? `Канал #${status.channel_login} сохранён` : 'Канал не указан');
-    } catch (err) {
-      toast('Не удалось сохранить: ' + err.message);
-    }
-  });
-
-  $('#chat-test-send').addEventListener('click', async () => {
-    try {
-      await twitchFetch('api/chat/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: $('#chat-test-text').value,
-          login: $('#chat-test-login').value.trim(),
-        }),
-      });
-      toast('Тестовое сообщение обработано');
-    } catch (err) {
-      toast('Ошибка: ' + err.message);
-    }
-  });
-
-  // --- Бот для чата (объявления о выпадениях) ---
+  // --- Бот twitchcardsbot (общий аккаунт для чата) ---
   $('#chatbot-connect').addEventListener('click', async () => {
     const clientId = $('#twitch-client-id').value.trim();
     if (!clientId) {

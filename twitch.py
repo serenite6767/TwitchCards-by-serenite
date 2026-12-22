@@ -303,10 +303,26 @@ class TwitchIntegration:
             self.config['user_id'] = user['id']
             self.config['user_login'] = user['login']
             self.config['user_name'] = user['name']
+            # канал для чата = логин подключённого стримера (бот и чтение чата подхватывают сами)
+            self.config['channel_login'] = user['login']
             self._save()
         self._autopick_reward()
         self.start_polling()
         return self.public_status()
+
+    def check_chat_bot_token(self, access_token):
+        """Проверить токен бота для чата (scope chat:edit) и вернуть данные аккаунта."""
+        with self.lock:
+            client_id = self.config.get('client_id', '')
+        if not client_id:
+            raise ValueError('Не указан Client ID')
+        info = self.validate_token(access_token)
+        if str(info.get('client_id')) != str(client_id):
+            raise ValueError('Токен выдан для другого Client ID')
+        scopes = info.get('scopes') or []
+        if 'chat:edit' not in scopes:
+            raise ValueError('Не выдано право писать в чат (chat:edit) — подключите бота заново')
+        return self._fetch_user_with_token(access_token)
 
     def accept_viewer_token(self, access_token):
         """Принять токен зрителя из Implicit Flow и вернуть его данные Twitch."""

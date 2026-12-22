@@ -116,6 +116,30 @@ def normalize_room(raw):
     return rid or 'default'
 
 
+# ===== Общий аккаунт-бот Twitch (twitchcardsbot): токен хранится один раз для всех комнат =====
+BOT_LOGIN_DEFAULT = 'twitchcardsbot'
+BOT_FILE = os.path.join(CONFIG_DIR, 'bot_config.json')
+_BOT_SAVED = _load_json(BOT_FILE, {})
+BOT = {
+    'login': BOT_LOGIN_DEFAULT,
+    'name': _BOT_SAVED.get('name') or '',
+    'access_token': _BOT_SAVED.get('access_token') or '',
+}
+BOT_LOCK = threading.Lock()
+
+
+def bot_save():
+    _save_json(BOT_FILE, BOT)
+
+
+def notify_all_chat_bots():
+    for room in list(ROOMS.values()):
+        try:
+            room.chat_bot.notify()
+        except Exception:
+            pass
+
+
 class Room:
     """Изолированная комната стримера: свои события, Twitch, чат, бот, сессии и выпадения."""
 
@@ -158,13 +182,11 @@ class Room:
 
     def _chatbot_settings(self):
         with self.twitch.lock:
-            c = self.twitch.config
-            return {
-                'channel': c.get('channel_login', ''),
-                'login': c.get('chat_bot_login', ''),
-                'token': c.get('chat_access_token', ''),
-                'enabled': bool(c.get('chat_bot_enabled', True)),
-            }
+            channel = self.twitch.config.get('channel_login', '')
+        with BOT_LOCK:
+            login = BOT.get('login') or BOT_LOGIN_DEFAULT
+            token = BOT.get('access_token') or ''
+        return {'channel': channel, 'login': login, 'token': token, 'enabled': bool(token)}
 
     def _on_chatbot_status(self, connected, info):
         self.chat_bot_connected = connected
@@ -211,6 +233,10 @@ class Room:
         st = self.twitch.public_status()
         st['chat_connected'] = self.chat_connected
         st['chat_info'] = self.chat_info
+        with BOT_LOCK:
+            st['chat_bot_login'] = BOT.get('login') or BOT_LOGIN_DEFAULT
+            st['chat_bot_name'] = BOT.get('name') or ''
+            st['chat_bot_ready'] = bool(BOT.get('access_token'))
         st['chat_bot_connected'] = self.chat_bot_connected
         st['chat_bot_info'] = self.chat_bot_info
         st['oauth_redirect'] = OAUTH_REDIRECT
@@ -626,6 +652,8 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 if expected == 'broadcaster':
                     room.twitch.accept_broadcaster_token(token)
+                    room.chat.notify()
+                    room.chat_bot.notify()
                 elif expected == 'viewer':
                     user = room.twitch.accept_viewer_token(token)
                     sid = room.create_session(user)
@@ -633,8 +661,18 @@ class Handler(SimpleHTTPRequestHandler):
                                set_cookie=viewer_cookie(sid))
                     return
                 else:
-                    room.twitch.accept_chatbot_token(token)
-                    room.chat_bot.notify()
+                    bot_user = room.twitch.check_chat_bot_token(token)
+                    if (bot_user.get('login') or '').lower() != BOT_LOGIN_DEFAULT:
+                        raise ValueError(
+                            'Нужен аккаунт %s: на странице Twitch нажмите «Выйти» и войдите под %s'
+                            % (BOT_LOGIN_DEFAULT, BOT_LOGIN_DEFAULT)
+                        )
+                    with BOT_LOCK:
+                        BOT['login'] = BOT_LOGIN_DEFAULT
+                        BOT['name'] = bot_user.get('name') or BOT_LOGIN_DEFAULT
+                        BOT['access_token'] = token
+                        bot_save()
+                    notify_all_chat_bots()
             except Exception as exc:
                 self._json(400, {'error': str(exc)})
                 return
@@ -744,8 +782,11 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(200, {'ok': True})
             return
         if parsed.path == '/api/chat/bot/disconnect':
-            room.twitch.disconnect_chatbot()
-            room.chat_bot.notify()
+            with BOT_LOCK:
+                BOT['access_token'] = ''
+                BOT['name'] = ''
+                bot_save()
+            notify_all_chat_bots()
             self._json(200, room.status())
             return
         if parsed.path == '/api/chat/announce':
