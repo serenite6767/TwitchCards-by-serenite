@@ -163,6 +163,18 @@
             <span class="muted small">применяется к оверлею и превью сразу</span>
           </div>
 
+          <h2>Шансы редкостей (для пачек и карточек)</h2>
+          <div class="fields">
+            <label class="field"><span>Обычная, %</span><input id="chance-gray" type="number" min="0" max="100" step="1" value="70"></label>
+            <label class="field"><span>Редкая, %</span><input id="chance-blue" type="number" min="0" max="100" step="1" value="20"></label>
+            <label class="field"><span>Эпическая, %</span><input id="chance-purple" type="number" min="0" max="100" step="1" value="8"></label>
+            <label class="field"><span>Легендарная, %</span><input id="chance-yellow" type="number" min="0" max="100" step="1" value="2"></label>
+          </div>
+          <div class="field-actions">
+            <button class="btn" type="button" id="chances-save">Сохранить шансы</button>
+            <span class="muted small">доли считаются автоматически от суммы; используются сервером при выдаче пачек и карточек</span>
+          </div>
+
           <h2>Проверка</h2>
           <div class="reveal-test">
             <select id="test-card" aria-label="Карточка для показа"><option value="">Случайная карточка</option></select>

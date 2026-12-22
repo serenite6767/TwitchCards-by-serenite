@@ -41,8 +41,8 @@ OAUTH_REDIRECT = REDIRECT_URI
 CODE_TTL = 600
 MAX_DROPS_KEPT = 300
 PACK_SIZE = 5
-PACK_WEIGHTS = {'gray': 65, 'blue': 25, 'purple': 8, 'yellow': 2}
-RARITY_LABELS = {'gray': 'Серая', 'blue': 'Синяя', 'purple': 'Фиолетовая', 'yellow': 'Жёлтая'}
+DEFAULT_CHANCES = {'gray': 70, 'blue': 20, 'purple': 8, 'yellow': 2}
+RARITY_LABELS = {'gray': 'Обычная', 'blue': 'Редкая', 'purple': 'Эпическая', 'yellow': 'Легендарная'}
 PACK_CARD_DURATION = 3.5
 
 
@@ -175,6 +175,9 @@ class Room:
         self.drops = _load_json(self.drops_file, [])
         self.packs = _load_json(self.packs_file, {})
         self.cards = _load_json(self.cards_file, [])
+        self.settings_file = os.path.join(self.dir, 'settings.json')
+        self.settings = _load_json(self.settings_file, {})
+        self.chances = self._normalize_chances(self.settings.get('rarity_chances'))
         self.login_codes = {}
         self.chat_cooldowns = {}
         self.chat_connected = False
@@ -381,9 +384,34 @@ class Room:
             pass
         self.twitch_events.publish(payload)
 
+    # ----- Шансы редкостей (настраиваются в админке, хранятся в rooms/<room>/settings.json) -----
+
+    @staticmethod
+    def _normalize_chances(raw):
+        out = dict(DEFAULT_CHANCES)
+        if isinstance(raw, dict):
+            for key in out:
+                if key in raw:
+                    try:
+                        out[key] = max(0, min(100000, int(round(float(raw[key])))))
+                    except (TypeError, ValueError):
+                        pass
+        return out
+
+    def save_chances(self, raw):
+        with self.state_lock:
+            self.chances = self._normalize_chances(raw)
+            self.settings['rarity_chances'] = self.chances
+            _save_json(self.settings_file, self.settings)
+            return dict(self.chances)
+
     def _roll_rarity(self, cards):
         present = {c.get('rarity') for c in cards}
-        entries = [(r, w) for r, w in PACK_WEIGHTS.items() if r in present]
+        with self.state_lock:
+            chances = dict(self.chances)
+        entries = [(r, w) for r, w in chances.items() if r in present and w > 0]
+        if not entries:
+            entries = [(r, DEFAULT_CHANCES.get(r, 1)) for r in chances if r in present]
         if not entries:
             return None
         total = sum(w for _, w in entries)
@@ -448,7 +476,10 @@ class Room:
             preview = ', '.join('«%s» (%s)' % (c['name'], RARITY_LABELS.get(c['rarity'], '')) for c in picked)
             self._server_announce('%s открывает пачку из %d карт: %s' % (mention, len(picked), preview))
         else:
-            c = dict(random.choice(pool_cards))
+            # одна карточка: редкость по шансам, затем случайная карта этой редкости
+            rar = self._roll_rarity(pool_cards)
+            pool = [c for c in pool_cards if c['rarity'] == rar] or pool_cards
+            c = dict(random.choice(pool))
             self.relay.publish({
                 'type': 'reveal',
                 'card': {'id': c['id'], 'name': c['name'], 'rarity': c['rarity'], 'image': c['image'], 'by': name},
@@ -837,6 +868,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._redirect('/?room=%s#twitch' % room.id)
             return
+        if parsed.path == '/api/room/settings':
+            room = self._room(parsed)
+            self._json(200, {'rarity_chances': dict(room.chances)})
+            return
         if parsed.path == '/api/cards':
             room = self._room(parsed)
             self._json(200, {'cards': room.cards_public()})
@@ -1037,6 +1072,15 @@ class Handler(SimpleHTTPRequestHandler):
                 'ts': int(time.time()),
             })
             self._json(200, {'ok': True})
+            return
+        if parsed.path == '/api/room/settings':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            chances = room.save_chances((data or {}).get('rarity_chances') or {})
+            self._json(200, {'ok': True, 'rarity_chances': chances})
             return
         if parsed.path == '/api/cards':
             try:

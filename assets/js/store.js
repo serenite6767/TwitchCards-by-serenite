@@ -4,10 +4,10 @@
 
 
 const RARITIES = {
-  gray:   { id: 'gray',   label: 'Серая',      plural: 'Серые',      color: '#9aa4b2' },
-  blue:   { id: 'blue',   label: 'Синяя',      plural: 'Синие',      color: '#5b93ff' },
-  purple: { id: 'purple', label: 'Фиолетовая', plural: 'Фиолетовые', color: '#ad6bff' },
-  yellow: { id: 'yellow', label: 'Жёлтая',     plural: 'Жёлтые',     color: '#ffc94a' },
+  gray:   { id: 'gray',   label: 'Обычная',      plural: 'Обычные',      color: '#9aa4b2' },
+  blue:   { id: 'blue',   label: 'Редкая',       plural: 'Редкие',       color: '#5b93ff' },
+  purple: { id: 'purple', label: 'Эпическая',    plural: 'Эпические',    color: '#ad6bff' },
+  yellow: { id: 'yellow', label: 'Легендарная',  plural: 'Легендарные',  color: '#ffc94a' },
 };
 const RARITY_ORDER = ['gray', 'blue', 'purple', 'yellow'];
 
@@ -186,7 +186,7 @@ function detectRarityFromName(name = '') {
   if (/(yellow|gold|жёлт|желт|легенд|legend)/.test(n)) return 'yellow';
   if (/(purple|violet|фиолет|эпик|epic)/.test(n)) return 'purple';
   if (/(blue|син|редк|rare)/.test(n)) return 'blue';
-  if (/(gray|grey|сер|об[ыи]ч|common)/.test(n)) return 'gray';
+  if (/(gray|grey|сер|обыч|об[ыи]ч|common)/.test(n)) return 'gray';
   return null;
 }
 

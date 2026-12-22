@@ -27,6 +27,7 @@ const state = {
   queue: [],       // { key, name, rarity, image, error }
   testRarity: 'random',
   twitch: { status: null, log: [] },
+  chances: { gray: 70, blue: 20, purple: 8, yellow: 2 },
 };
 
 // ===== Общие помощники =====
@@ -104,6 +105,7 @@ async function init() {
   }
   state.cards.sort((a, b) => b.createdAt - a.createdAt);
   await syncCardsWithServer();
+  await loadChances();
 
   renderFilters();
   renderCollection();
@@ -622,6 +624,11 @@ function renderOverlayPanel() {
   if (fontEl) fontEl.value = ov.font || 'system';
   const shadowEl = $('#ov-shadow');
   if (shadowEl) shadowEl.value = ov.shadow == null ? 60 : ov.shadow;
+  const chanceMap = { gray: '#chance-gray', blue: '#chance-blue', purple: '#chance-purple', yellow: '#chance-yellow' };
+  Object.keys(chanceMap).forEach((key) => {
+    const el = $(chanceMap[key]);
+    if (el) el.value = state.chances[key] == null ? 0 : state.chances[key];
+  });
 
   const sel = $('#test-card');
   const prev = sel.value;
@@ -699,6 +706,34 @@ function bindOverlayPanel() {
 
   $('#setting-duration').addEventListener('change', applySettingsFromInputs);
   $('#setting-pos').addEventListener('change', applySettingsFromInputs);
+
+  const chancesSave = $('#chances-save');
+  if (chancesSave) {
+    chancesSave.addEventListener('click', async () => {
+      const chances = {
+        gray: Math.max(0, Number($('#chance-gray').value) || 0),
+        blue: Math.max(0, Number($('#chance-blue').value) || 0),
+        purple: Math.max(0, Number($('#chance-purple').value) || 0),
+        yellow: Math.max(0, Number($('#chance-yellow').value) || 0),
+      };
+      const total = chances.gray + chances.blue + chances.purple + chances.yellow;
+      if (total <= 0) {
+        toast('Сумма шансов должна быть больше 0');
+        return;
+      }
+      try {
+        const res = await twitchFetch('api/room/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rarity_chances: chances }),
+        });
+        state.chances = res.rarity_chances || chances;
+        toast(`Шансы сохранены (сумма ${total}%, доли считаются автоматически)`);
+      } catch (err) {
+        toast('Не удалось сохранить шансы: ' + err.message);
+      }
+    });
+  }
 
   const ovApply = $('#ov-apply');
   if (ovApply) {
@@ -1066,8 +1101,39 @@ function renderDrops() {
 }
 
 const PACK_SIZE = 5;
-const PACK_WEIGHTS = { gray: 65, blue: 25, purple: 8, yellow: 2 };
 const PACK_CARD_DURATION = 3.6; // сек на карту в пачке (не больше общей длительности показа)
+
+// Шанс редкости из настроек комнаты (state.chances, по умолчанию 70/20/8/2)
+function rollChanceRarity(available) {
+  let entries = Object.entries(state.chances)
+    .filter(([r, w]) => (!available || available.has(r)) && Number(w) > 0);
+  if (!entries.length) {
+    entries = Object.entries(state.chances).filter(([r]) => !available || available.has(r));
+  }
+  if (!entries.length) return null;
+  const total = entries.reduce((sum, [, w]) => sum + Number(w), 0);
+  if (total <= 0) return entries[0][0];
+  let x = Math.random() * total;
+  for (const [r, w] of entries) {
+    x -= Number(w);
+    if (x <= 0) return r;
+  }
+  return entries[entries.length - 1][0];
+}
+
+async function loadChances() {
+  if (!twitchServerAvailable()) return;
+  try {
+    const data = await twitchFetch('api/room/settings');
+    const c = data.rarity_chances || {};
+    state.chances = {
+      gray: Number(c.gray) || 0,
+      blue: Number(c.blue) || 0,
+      purple: Number(c.purple) || 0,
+      yellow: Number(c.yellow) || 0,
+    };
+  } catch { /* оффлайн — остаются значения по умолчанию */ }
+}
 
 function fulfillRedemption(opts) {
   if (!opts.redemptionId) return;
@@ -1107,7 +1173,7 @@ function drawCardFor(userName, opts = {}) {
     toast(`«${name}»: коллекция пуста — нечего выдать`);
     return;
   }
-  const card = state.cards[Math.floor(Math.random() * state.cards.length)];
+  const card = pickCardByChance();
   sendToOverlays({
     type: 'reveal',
     card: { id: card.id, name: card.name, rarity: card.rarity, image: card.image, by: name },
@@ -1121,17 +1187,19 @@ function drawCardFor(userName, opts = {}) {
   saveViewerDrop(opts, name, card);
 }
 
-// Взвешенный ролл редкости для пачки (серое/синее/фиолетовое/жёлтое)
+// Взвешенный ролл редкости для пачки (шансы из настроек комнаты)
 function rollPackRarity() {
-  const entries = Object.entries(PACK_WEIGHTS).filter(([r]) => state.cards.some((c) => c.rarity === r));
-  if (!entries.length) return null;
-  const total = entries.reduce((sum, [, w]) => sum + w, 0);
-  let x = Math.random() * total;
-  for (const [r, w] of entries) {
-    x -= w;
-    if (x <= 0) return r;
-  }
-  return entries[entries.length - 1][0];
+  const present = new Set(state.cards.map((c) => c.rarity));
+  return rollChanceRarity(present);
+}
+
+// Одна карта с учётом шансов редкости (для одиночной карточки)
+function pickCardByChance() {
+  const present = new Set(state.cards.map((c) => c.rarity));
+  const rarity = rollChanceRarity(present);
+  const pool = state.cards.filter((c) => c.rarity === rarity);
+  const source = pool.length ? pool : state.cards;
+  return source[Math.floor(Math.random() * source.length)];
 }
 
 // Пачка из 5 карт: может выпасть и всё обычное, и фиолетовые, и пара лег
