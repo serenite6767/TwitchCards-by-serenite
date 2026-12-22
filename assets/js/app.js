@@ -735,6 +735,23 @@ async function handleOAuthHash() {
     }
     return;
   }
+  if (oauthState.startsWith('c_')) {
+    try {
+      const status = await twitchFetch('api/chat/oauth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token: token, state: oauthState }),
+      });
+      state.twitch.status = status;
+      setTab('twitch');
+      renderTwitchPanel();
+      toast('Бот для чата подключён');
+    } catch (e) {
+      toast('Не удалось подключить бота: ' + e.message);
+      setTab('twitch');
+    }
+    return;
+  }
   try {
     const status = await twitchFetch('api/twitch/oauth', {
       method: 'POST',
@@ -818,12 +835,33 @@ function renderChatStatus(status) {
   }
 }
 
+function renderChatBotStatus(status) {
+  const el = $('#chatbot-status');
+  if (!el) return;
+  if (!status) {
+    el.dataset.state = 'off';
+    el.textContent = 'Сервер server.py не запущен — бот недоступен.';
+    return;
+  }
+  if (status.chat_bot_connected) {
+    el.dataset.state = 'on';
+    el.textContent = `Бот в чате как ${status.chat_bot_name || status.chat_bot_login} — объявления о выпадениях пишутся в чат.`;
+  } else if (status.chat_bot_login) {
+    el.dataset.state = 'off';
+    el.textContent = `Бот (${status.chat_bot_login}) не в чате: ${status.chat_bot_info || 'подключение…'}${status.channel_login ? '' : ' · укажите канал в блоке «Чат Twitch»'}`;
+  } else {
+    el.dataset.state = 'off';
+    el.textContent = 'Бот не подключён — нажмите «Подключить бота» (понадобится Client ID из блока 1).';
+  }
+}
+
 async function renderTwitchPanel() {
   const warn = $('#twitch-origin-warning');
   if (warn) warn.hidden = twitchServerAvailable();
   if (!twitchServerAvailable()) {
     renderTwitchStatus(null);
     renderChatStatus(null);
+    renderChatBotStatus(null);
     renderDrops();
     return;
   }
@@ -840,12 +878,15 @@ async function renderTwitchPanel() {
     $('#chat-command').value = status.chat_command || '';
     $('#chat-cooldown').value = (status.chat_cooldown === undefined || status.chat_cooldown === null) ? 60 : status.chat_cooldown;
     $('#chat-enabled').checked = status.chat_enabled !== false;
+    $('#chatbot-announce').checked = status.chat_announce_enabled !== false;
     renderRewards(status.rewards || [], status.reward_id);
     renderTwitchStatus(status);
     renderChatStatus(status);
+    renderChatBotStatus(status);
   } catch (err) {
     renderTwitchStatus(null);
     renderChatStatus(null);
+    renderChatBotStatus(null);
   }
   renderDrops();
 }
@@ -925,6 +966,13 @@ function drawCardFor(userName, opts = {}) {
   });
   addDropLog({ user: name, name: card.name, rarity: card.rarity, reward: opts.reward || '', ts: Date.now() });
   toast(`«${name}» выбивает «${card.name}»`);
+  // Объявление в чат Twitch (если подключён бот и включены объявления)
+  const rarityLabel = (RARITIES[card.rarity] || RARITIES.gray).label;
+  twitchFetch('api/chat/announce', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: `${name} выбивает карточку «${card.name}» · ${rarityLabel}` }),
+  }).catch(() => { /* бот не критичен */ });
   if (opts.redemptionId) {
     twitchFetch('api/twitch/fulfill', {
       method: 'POST',
@@ -1158,6 +1206,50 @@ function bindTwitch() {
     }
   });
 
+  // --- Бот для чата (объявления о выпадениях) ---
+  $('#chatbot-connect').addEventListener('click', async () => {
+    const clientId = $('#twitch-client-id').value.trim();
+    if (!clientId) {
+      toast('Сначала укажите Client ID в блоке 1');
+      return;
+    }
+    try {
+      await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(collectPatch()),
+      });
+      location.href = 'auth/chatbot';
+    } catch (err) {
+      toast('Не удалось перейти к Twitch: ' + err.message);
+    }
+  });
+
+  $('#chatbot-disconnect').addEventListener('click', async () => {
+    try {
+      const status = await twitchFetch('api/chat/bot/disconnect', { method: 'POST', body: '{}' });
+      state.twitch.status = status;
+      renderChatBotStatus(status);
+      toast('Бот отключён');
+    } catch (err) {
+      toast('Ошибка: ' + err.message);
+    }
+  });
+
+  $('#chatbot-announce').addEventListener('change', async (e) => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_announce_enabled: e.target.checked }),
+      });
+      state.twitch.status = status;
+      toast(e.target.checked ? 'Объявления в чате включены' : 'Объявления в чате выключены');
+    } catch (err) {
+      toast('Ошибка: ' + err.message);
+    }
+  });
+
   // периодически обновляем только статусы (не трогая поля формы), пока открыта вкладка «Твич»
   setInterval(async () => {
     if (location.hash !== '#twitch' || !state.twitch.status) return;
@@ -1167,6 +1259,7 @@ function bindTwitch() {
       state.twitch.status = status;
       renderTwitchStatus(status);
       renderChatStatus(status);
+      renderChatBotStatus(status);
     } catch { /* ignore */ }
   }, 15000);
 }

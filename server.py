@@ -18,7 +18,7 @@ from html import escape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from chat import ChatReader
+from chat import ChatBot, ChatReader
 from twitch import TwitchIntegration
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -209,11 +209,36 @@ def handle_chat_message(msg):
 
 CHAT = ChatReader(chat_get_settings, handle_chat_message, chat_on_status)
 
+CHAT_BOT_CONNECTED = False
+CHAT_BOT_INFO = 'Бот не подключён'
+
+
+def chatbot_get_settings():
+    with TWITCH.lock:
+        c = TWITCH.config
+        return {
+            'channel': c.get('channel_login', ''),
+            'login': c.get('chat_bot_login', ''),
+            'token': c.get('chat_access_token', ''),
+            'enabled': bool(c.get('chat_bot_enabled', True)),
+        }
+
+
+def chatbot_on_status(connected, info):
+    global CHAT_BOT_CONNECTED, CHAT_BOT_INFO
+    CHAT_BOT_CONNECTED = connected
+    CHAT_BOT_INFO = info
+
+
+CHAT_BOT = ChatBot(chatbot_get_settings, chatbot_on_status)
+
 
 def twitch_status():
     status = TWITCH.public_status()
     status['chat_connected'] = CHAT_CONNECTED
     status['chat_info'] = CHAT_INFO
+    status['chat_bot_connected'] = CHAT_BOT_CONNECTED
+    status['chat_bot_info'] = CHAT_BOT_INFO
     status['oauth_redirect'] = OAUTH_REDIRECT
     return status
 
@@ -267,8 +292,9 @@ class Handler(SimpleHTTPRequestHandler):
     msg.textContent = err ? ('Twitch: ' + err) : 'Токен не получен — попробуйте войти ещё раз';
     return;
   }
-  var isViewer = st.indexOf('v_') === 0;
-  fetch(isViewer ? '/api/viewer/oauth' : '/api/twitch/oauth', {
+  var mode = st.indexOf('v_') === 0 ? 'viewer' : (st.indexOf('c_') === 0 ? 'chatbot' : 'broadcaster');
+  var apiUrl = mode === 'viewer' ? '/api/viewer/oauth' : (mode === 'chatbot' ? '/api/chat/oauth' : '/api/twitch/oauth');
+  fetch(apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ access_token: token, state: st })
@@ -276,7 +302,7 @@ class Handler(SimpleHTTPRequestHandler):
     return r.json().then(function (j) { return { ok: r.ok, data: j }; });
   }).then(function (res) {
     if (!res.ok) throw new Error((res.data && res.data.error) || 'Ошибка входа');
-    location.replace(isViewer ? '/viewer.html' : '/#twitch');
+    location.replace(mode === 'viewer' ? '/viewer.html' : '/#twitch');
   }).catch(function (e) {
     msg.textContent = 'Ошибка входа через Twitch: ' + e.message;
   });
@@ -435,6 +461,18 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._redirect(target)
             return
+        if parsed.path == '/auth/chatbot':
+            try:
+                check = TWITCH.check_client()
+                if not check.get('ok'):
+                    self._html(400, 'Подключение бота недоступно: %s' % check.get('message'))
+                    return
+                target = TWITCH.build_implicit_auth_url('chatbot')
+            except Exception as exc:
+                self._html(400, 'Не удалось начать подключение бота: %s' % exc)
+                return
+            self._redirect(target)
+            return
         if parsed.path == '/auth/callback':
             qs = parse_qs(parsed.query)
             if 'code' not in qs and 'error' not in qs:
@@ -476,6 +514,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             TWITCH.update_config(patch)
             CHAT.notify()
+            CHAT_BOT.notify()
             self._json(200, twitch_status())
             return
         if parsed.path == '/api/twitch/disconnect':
@@ -570,6 +609,45 @@ class Handler(SimpleHTTPRequestHandler):
                     del VIEWER_DROPS[:-MAX_DROPS_KEPT]
                 _save_json(VIEWER_DROPS_FILE, VIEWER_DROPS)
             self._json(200, {'ok': True})
+            return
+        # --- Бот для чата (объявления о выпадениях) ---
+        if parsed.path == '/api/chat/oauth':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            token = str((data or {}).get('access_token') or '')
+            oauth_state = str((data or {}).get('state') or '')
+            if TWITCH.pop_state_mode(oauth_state) != 'chatbot':
+                self._json(400, {'error': 'Сессия подключения бота устарела — нажмите «Подключить бота» заново'})
+                return
+            try:
+                TWITCH.accept_chatbot_token(token)
+            except Exception as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            CHAT_BOT.notify()
+            self._json(200, twitch_status())
+            return
+        if parsed.path == '/api/chat/bot/disconnect':
+            TWITCH.disconnect_chatbot()
+            CHAT_BOT.notify()
+            self._json(200, twitch_status())
+            return
+        if parsed.path == '/api/chat/announce':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            with TWITCH.lock:
+                enabled = bool(TWITCH.config.get('chat_announce_enabled', True))
+            if not enabled:
+                self._json(200, {'ok': False, 'reason': 'disabled'})
+                return
+            sent = CHAT_BOT.send(str((data or {}).get('text') or ''))
+            self._json(200, {'ok': bool(sent), 'reason': '' if sent else 'bot-not-connected'})
             return
         if parsed.path == '/api/chat/test':
             try:
@@ -668,6 +746,7 @@ def main():
     print('Остановить: Ctrl+C', flush=True)
     TWITCH.start_polling()
     CHAT.start()
+    CHAT_BOT.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

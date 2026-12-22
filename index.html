@@ -239,6 +239,17 @@
       </div>
 
       <div class="glass" style="margin-top:18px">
+        <h2>Бот для чата — объявления о выпадениях</h2>
+        <p class="muted small">Подключите аккаунт Twitch (можно основной или отдельный аккаунт-бот) — бот будет писать в чат, кто какую карточку выбил. Нужен только Client ID из блока 1, Client Secret не нужен. Канал для чата берётся из блока «Чат Twitch».</p>
+        <div class="field-actions">
+          <button class="btn primary" type="button" id="chatbot-connect">Подключить бота</button>
+          <button class="btn ghost" type="button" id="chatbot-disconnect">Отключить бота</button>
+          <label class="check inline"><input type="checkbox" id="chatbot-announce" checked><span>Писать в чат о выпадениях</span></label>
+        </div>
+        <p class="relay-status" id="chatbot-status">Бот не подключён</p>
+      </div>
+
+      <div class="glass" style="margin-top:18px">
         <h2>Последние выпадения</h2>
         <div class="drops" id="twitch-log"></div>
       </div>

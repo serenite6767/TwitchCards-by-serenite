@@ -17,6 +17,7 @@ AUTH_URL = 'https://id.twitch.tv/oauth2/authorize'
 TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
 API_URL = 'https://api.twitch.tv/helix'
 SCOPES = ['channel:read:redemptions', 'channel:manage:redemptions']
+CHAT_SCOPES = ['chat:read', 'chat:edit']
 POLL_INTERVAL = 3.0
 
 
@@ -44,6 +45,8 @@ class TwitchIntegration:
             'user_id': '', 'user_login': '', 'user_name': '',
             'reward_id': '', 'reward_title': '', 'enabled': True,
             'channel_login': '', 'chat_command': '!карта', 'chat_cooldown': 60, 'chat_enabled': True,
+            'chat_access_token': '', 'chat_bot_login': '', 'chat_bot_name': '',
+            'chat_bot_enabled': True, 'chat_announce_enabled': True,
         }
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
@@ -94,6 +97,10 @@ class TwitchIntegration:
                     self.config['chat_cooldown'] = max(0, min(3600, cd))
                 if 'chat_enabled' in patch:
                     self.config['chat_enabled'] = bool(patch.get('chat_enabled'))
+                if 'chat_announce_enabled' in patch:
+                    self.config['chat_announce_enabled'] = bool(patch.get('chat_announce_enabled'))
+                if 'chat_bot_enabled' in patch:
+                    self.config['chat_bot_enabled'] = bool(patch.get('chat_bot_enabled'))
             self._save()
         return self.public_status()
 
@@ -187,12 +194,13 @@ class TwitchIntegration:
 
     def build_implicit_auth_url(self, mode='viewer'):
         """OAuth Implicit Flow (response_type=token) — БЕЗ Client Secret, нужен только Client ID.
-        Токен вернётся в #access_token=... на фронтенде и будет отправлен на сервер."""
+        mode: 'viewer' (вход зрителя), 'chatbot' (бот для чата), 'broadcaster' (награды за баллы)."""
         with self.lock:
             client_id = self.config.get('client_id', '')
             if not client_id:
                 raise ValueError('Укажите Client ID приложения Twitch (вкладка «Твич» админки). Client Secret не нужен')
-            state = ('v_' if mode == 'viewer' else 'b_') + secrets.token_urlsafe(12)
+            prefix = {'viewer': 'v_', 'chatbot': 'c_'}.get(mode, 'b_')
+            state = prefix + secrets.token_urlsafe(12)
             self.states[state] = mode
             if len(self.states) > 100:
                 self.states.clear()
@@ -206,6 +214,8 @@ class TwitchIntegration:
             }
             if mode == 'broadcaster':
                 params['scope'] = ' '.join(SCOPES)
+            elif mode == 'chatbot':
+                params['scope'] = ' '.join(CHAT_SCOPES)
             return AUTH_URL + '?' + urllib.parse.urlencode(params)
 
     def pop_state_mode(self, state):
@@ -299,6 +309,35 @@ class TwitchIntegration:
             if str(info.get('client_id')) != str(client_id):
                 raise ValueError('Токен выдан для другого Client ID')
         return self._fetch_user_with_token(access_token)
+
+    def accept_chatbot_token(self, access_token):
+        """Принять токен бота для чата (scope chat:read chat:edit, Client Secret не нужен)."""
+        with self.lock:
+            client_id = self.config.get('client_id', '')
+        if not client_id:
+            raise ValueError('Не указан Client ID')
+        info = self.validate_token(access_token)
+        if str(info.get('client_id')) != str(client_id):
+            raise ValueError('Токен выдан для другого Client ID')
+        scopes = info.get('scopes') or []
+        if 'chat:edit' not in scopes:
+            raise ValueError('Не выдано право писать в чат (chat:edit) — попробуйте подключить бота заново')
+        user = self._fetch_user_with_token(access_token)
+        with self.lock:
+            self.config['chat_access_token'] = access_token
+            self.config['chat_bot_login'] = user['login']
+            self.config['chat_bot_name'] = user['name']
+            self.config['chat_bot_enabled'] = True
+            self._save()
+        return self.public_status()
+
+    def disconnect_chatbot(self):
+        with self.lock:
+            self.config['chat_access_token'] = ''
+            self.config['chat_bot_login'] = ''
+            self.config['chat_bot_name'] = ''
+            self._save()
+        return self.public_status()
 
     def handle_callback(self, query):
         error = (query.get('error_description') or query.get('error') or [''])[0]
@@ -521,6 +560,10 @@ class TwitchIntegration:
                 'chat_command': c.get('chat_command', ''),
                 'chat_cooldown': c.get('chat_cooldown', 60),
                 'chat_enabled': bool(c.get('chat_enabled', True)),
+                'chat_bot_login': c.get('chat_bot_login', ''),
+                'chat_bot_name': c.get('chat_bot_name', ''),
+                'chat_bot_enabled': bool(c.get('chat_bot_enabled', True)),
+                'chat_announce_enabled': bool(c.get('chat_announce_enabled', True)),
                 'redirect_uri': self.redirect_uri,
                 'last_error': self.last_error,
                 'rewards': self.rewards_cache,
