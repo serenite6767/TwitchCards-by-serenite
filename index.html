@@ -201,6 +201,14 @@
             <button class="btn" type="button" id="twitch-refresh-rewards">Обновить список</button>
             <label class="check inline"><input type="checkbox" id="twitch-enabled" checked><span>Принимать награды</span></label>
           </div>
+          <div class="fields" style="margin-top:12px">
+            <label class="field"><span>Новая награда — название</span><input id="reward-new-title" value="Карточка" maxlength="45"></label>
+            <label class="field"><span>Стоимость, баллов</span><input id="reward-new-cost" type="number" min="1" max="1000000" step="1" value="500"></label>
+          </div>
+          <div class="field-actions">
+            <button class="btn" type="button" id="reward-create">Создать награду</button>
+            <span class="muted small">награда создаётся от приложения — её можно отмечать выполненной автоматически</span>
+          </div>
           <h2>Проверка</h2>
           <div class="reveal-test">
             <div class="fields">

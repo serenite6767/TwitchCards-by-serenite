@@ -558,6 +558,21 @@ class Handler(SimpleHTTPRequestHandler):
             CHAT_BOT.notify()
             self._json(200, twitch_status())
             return
+        if parsed.path == '/api/twitch/rewards/create':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            title = str((data or {}).get('title') or 'Карточка')
+            cost = (data or {}).get('cost')
+            try:
+                created = TWITCH.create_reward(title, cost)
+            except Exception as exc:
+                self._json(500, {'error': str(exc)})
+                return
+            self._json(200, {'ok': True, 'reward': created, 'rewards': TWITCH.rewards_cache})
+            return
         if parsed.path == '/api/twitch/disconnect':
             TWITCH.disconnect()
             self._json(200, twitch_status())

@@ -400,6 +400,9 @@ class TwitchIntegration:
     # ---------- Награды ----------
 
     def list_rewards(self):
+        """Список наград канала. ВАЖНО: без only_manageable_rewards=true — иначе Twitch
+        вернёт только награды, созданные этим приложением (награды из панели Twitch
+        отфильтровываются и список выглядит пустым)."""
         with self.lock:
             user_id = self.config.get('user_id', '')
         if not user_id:
@@ -407,7 +410,6 @@ class TwitchIntegration:
         try:
             data = self._api('GET', '/channel_points/custom_rewards', query={
                 'broadcaster_id': user_id,
-                'only_manageable_rewards': 'true',
             })
         except RuntimeError as exc:
             text = str(exc)
@@ -420,12 +422,16 @@ class TwitchIntegration:
             raise
         rewards = []
         for r in (data.get('data') or []):
-            rewards.append({
+            item = {
                 'id': r.get('id'),
                 'title': r.get('title'),
                 'cost': r.get('cost'),
                 'is_paused': bool(r.get('is_paused')),
-            })
+                'is_enabled': bool(r.get('is_enabled', True)),
+            }
+            if 'is_manageable' in r:
+                item['is_manageable'] = bool(r.get('is_manageable'))
+            rewards.append(item)
         self.rewards_cache = rewards
         with self.lock:
             rid = self.config.get('reward_id', '')
@@ -435,6 +441,51 @@ class TwitchIntegration:
                     self._save()
                     break
         return rewards
+
+    def create_reward(self, title, cost, prompt_text=''):
+        """Создать награду через API (Client-Id = наше приложение) — такую награду
+        приложение сможет отмечать выполненной. Нужен scope channel:manage:redemptions."""
+        with self.lock:
+            user_id = self.config.get('user_id', '')
+        if not user_id:
+            raise RuntimeError('Twitch ещё не подключён')
+        title = (title or '').strip() or 'Карточка'
+        try:
+            cost = int(cost)
+        except (TypeError, ValueError):
+            cost = 500
+        cost = max(1, min(1000000, cost))
+        body = {
+            'title': title[:45],
+            'cost': cost,
+            'is_enabled': True,
+            'is_user_input_required': False,
+            'is_global_cooldown_enabled': False,
+            'should_redemptions_skip_request_queue': False,
+        }
+        if prompt_text:
+            body['prompt'] = prompt_text[:200]
+        try:
+            data = self._api('POST', '/channel_points/custom_rewards',
+                             query={'broadcaster_id': user_id}, body=body)
+        except RuntimeError as exc:
+            text = str(exc)
+            low = text.lower()
+            if '403' in text and ('affiliate' in low or 'partner' in low):
+                raise RuntimeError('Награды за баллы недоступны — канал должен быть партнёром или аффилиатом Twitch.')
+            if 'duplicate' in low or 'already' in low or 'same title' in low:
+                raise RuntimeError('Награда с таким названием уже существует — выберите её в списке.')
+            raise
+        created = (data.get('data') or [None])[0] or {}
+        try:
+            self.list_rewards()
+        except Exception:
+            pass
+        return {
+            'id': created.get('id'),
+            'title': created.get('title') or title,
+            'cost': created.get('cost') or cost,
+        }
 
     def _autopick_reward(self):
         try:

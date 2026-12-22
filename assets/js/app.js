@@ -806,7 +806,10 @@ function renderRewards(rewards, selectedId) {
   rewards.forEach((r) => {
     const opt = document.createElement('option');
     opt.value = r.id;
-    opt.textContent = `${r.title} · ${r.cost} балл.` + (r.is_paused ? ' · на паузе' : '');
+    opt.textContent = `${r.title} · ${r.cost} балл.`
+      + (r.is_paused ? ' · на паузе' : '')
+      + (r.is_enabled === false ? ' · выключена' : '')
+      + (r.is_manageable === false ? ' · создана не приложением' : '');
     if (r.id === selectedId) opt.selected = true;
     sel.appendChild(opt);
   });
@@ -1120,6 +1123,32 @@ function bindTwitch() {
 
   $('#twitch-refresh-rewards').addEventListener('click', refreshRewards);
 
+  $('#reward-create').addEventListener('click', async () => {
+    try {
+      const title = $('#reward-new-title').value.trim() || 'Карточка';
+      const cost = Number($('#reward-new-cost').value) || 500;
+      const res = await twitchFetch('api/twitch/rewards/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, cost }),
+      });
+      const newId = (res.reward && res.reward.id) || '';
+      if (newId) {
+        const status = await twitchFetch('api/twitch/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reward_id: newId }),
+        });
+        state.twitch.status = status;
+        renderTwitchStatus(status);
+      }
+      renderRewards(res.rewards || [], newId);
+      toast(`Награда «${(res.reward && res.reward.title) || title}» создана и выбрана`);
+    } catch (err) {
+      toast('Не удалось создать награду: ' + err.message);
+    }
+  });
+
   $('#twitch-reward').addEventListener('change', async (e) => {
     try {
       const status = await twitchFetch('api/twitch/config', {
@@ -1129,7 +1158,12 @@ function bindTwitch() {
       });
       state.twitch.status = status;
       renderTwitchStatus(status);
-      toast(status.reward_id ? `Награда выбрана: ${status.reward_title || 'ок'}` : 'Награда снята');
+      const picked = (status.rewards || []).find((r) => r.id === status.reward_id);
+      if (picked && picked.is_manageable === false) {
+        toast('Награда создана в панели Twitch: отметка «выполнено» может быть недоступна — лучше создать награду кнопкой «Создать награду»');
+      } else {
+        toast(status.reward_id ? `Награда выбрана: ${status.reward_title || 'ок'}` : 'Награда снята');
+      }
     } catch (err) {
       toast('Не удалось сохранить награду: ' + err.message);
     }
@@ -1286,7 +1320,9 @@ async function refreshRewards() {
     const status = state.twitch.status || {};
     const rewards = data.rewards || [];
     renderRewards(rewards, status.reward_id);
-    toast(rewards.length ? `Наград: ${rewards.length}` : 'Управляемых наград нет — создайте награду в панели Twitch');
+    toast(rewards.length
+      ? `Наград: ${rewards.length}`
+      : 'Наград нет — нажмите «Создать награду» (награда из панели Twitch не отмечается приложением автоматически)');
   } catch (err) {
     toast('Не удалось получить награды: ' + err.message);
   }
