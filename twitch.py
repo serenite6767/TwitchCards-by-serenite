@@ -27,7 +27,7 @@ class TwitchIntegration:
         self.publish_event = publish_event
         self.lock = threading.RLock()
         self.config = self._load()
-        self.states = set()
+        self.states = {}  # state -> 'broadcaster' | 'viewer'
         self.seen_redemptions = set()
         self.last_error = ''
         self.rewards_cache = []
@@ -42,6 +42,7 @@ class TwitchIntegration:
             'access_token': '', 'refresh_token': '',
             'user_id': '', 'user_login': '', 'user_name': '',
             'reward_id': '', 'reward_title': '', 'enabled': True,
+            'channel_login': '', 'chat_command': '!карта', 'chat_cooldown': 60, 'chat_enabled': True,
         }
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
@@ -76,6 +77,22 @@ class TwitchIntegration:
                     self.config['reward_title'] = title
                 if 'enabled' in patch:
                     self.config['enabled'] = bool(patch.get('enabled'))
+                if 'channel_login' in patch:
+                    ch = str(patch.get('channel_login') or '').strip().lstrip('#@').lower()
+                    if ch.startswith('https://www.twitch.tv/') or ch.startswith('twitch.tv/'):
+                        ch = ch.rsplit('/', 1)[-1]
+                    self.config['channel_login'] = ch.strip().lower()
+                if 'chat_command' in patch:
+                    cmd = str(patch.get('chat_command') or '').strip().lower()
+                    self.config['chat_command'] = cmd[:40]
+                if 'chat_cooldown' in patch:
+                    try:
+                        cd = int(patch.get('chat_cooldown') or 0)
+                    except (TypeError, ValueError):
+                        cd = 60
+                    self.config['chat_cooldown'] = max(0, min(3600, cd))
+                if 'chat_enabled' in patch:
+                    self.config['chat_enabled'] = bool(patch.get('chat_enabled'))
             self._save()
         return self.public_status()
 
@@ -143,25 +160,28 @@ class TwitchIntegration:
 
     # ---------- OAuth ----------
 
-    def build_auth_url(self):
+    def build_auth_url(self, mode='broadcaster'):
+        """OAuth-ссылка. mode='broadcaster' — подключение канала (награды),
+        mode='viewer' — вход зрителя (только идентификация, без прав)."""
         with self.lock:
             client_id = self.config.get('client_id', '')
             client_secret = self.config.get('client_secret', '')
             if not client_id or not client_secret:
                 raise ValueError('Сначала укажите Client ID и Client Secret приложения Twitch')
             state = secrets.token_urlsafe(16)
-            self.states.add(state)
-            if len(self.states) > 50:
+            self.states[state] = mode
+            if len(self.states) > 100:
                 self.states.clear()
-                self.states.add(state)
+                self.states[state] = mode
             params = {
                 'client_id': client_id,
                 'redirect_uri': self.redirect_uri,
                 'response_type': 'code',
-                'scope': ' '.join(SCOPES),
                 'state': state,
                 'force_verify': 'true',
             }
+            if mode == 'broadcaster':
+                params['scope'] = ' '.join(SCOPES)
             return AUTH_URL + '?' + urllib.parse.urlencode(params)
 
     def handle_callback(self, query):
@@ -171,9 +191,9 @@ class TwitchIntegration:
         code = (query.get('code') or [''])[0]
         state = (query.get('state') or [''])[0]
         with self.lock:
-            if state not in self.states:
-                raise ValueError('Неверный state (ссылка устарела) — попробуйте подключить заново')
-            self.states.discard(state)
+            mode = self.states.pop(state, None)
+            if not mode:
+                raise ValueError('Неверный state (ссылка устарела) — попробуйте ещё раз')
             data = self._token_request({
                 'client_id': self.config.get('client_id', ''),
                 'client_secret': self.config.get('client_secret', ''),
@@ -181,13 +201,31 @@ class TwitchIntegration:
                 'grant_type': 'authorization_code',
                 'redirect_uri': self.redirect_uri,
             })
+            if mode == 'viewer':
+                access = data.get('access_token', '')
+                user = self._fetch_user_with_token(access)
+                return {'mode': 'viewer', 'user': user}
             self.config['access_token'] = data.get('access_token', '')
             self.config['refresh_token'] = data.get('refresh_token', '')
             self._save()
         self._fetch_user()
         self._autopick_reward()
         self.start_polling()
-        return self.public_status()
+        return {'mode': 'broadcaster', 'status': self.public_status()}
+
+    def _fetch_user_with_token(self, token):
+        url = API_URL + '/users'
+        headers = {'Client-Id': self.config.get('client_id', ''), 'Authorization': 'Bearer ' + token}
+        data = self._http_json('GET', url, headers=headers)
+        users = data.get('data') or []
+        if not users:
+            raise RuntimeError('Twitch не вернул данные пользователя')
+        u = users[0]
+        return {
+            'id': u.get('id', ''),
+            'login': u.get('login', ''),
+            'name': u.get('display_name') or u.get('login') or '',
+        }
 
     def _fetch_user(self):
         data = self._api('GET', '/users')
@@ -308,6 +346,8 @@ class TwitchIntegration:
                 'type': 'twitch-redeem',
                 'redemption': {
                     'redemption_id': redemption_id,
+                    'user_id': item.get('user_id') or '',
+                    'user_login': item.get('user_login') or '',
                     'user_name': user_name,
                     'reward_title': reward.get('title') or reward_title or 'Награда',
                     'redeemed_at': item.get('redeemed_at') or '',
@@ -351,6 +391,10 @@ class TwitchIntegration:
                 'reward_id': c.get('reward_id', ''),
                 'reward_title': c.get('reward_title', ''),
                 'enabled': bool(c.get('enabled', True)),
+                'channel_login': c.get('channel_login', ''),
+                'chat_command': c.get('chat_command', ''),
+                'chat_cooldown': c.get('chat_cooldown', 60),
+                'chat_enabled': bool(c.get('chat_enabled', True)),
                 'redirect_uri': self.redirect_uri,
                 'last_error': self.last_error,
                 'rewards': self.rewards_cache,

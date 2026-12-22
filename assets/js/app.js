@@ -722,10 +722,10 @@ function renderTwitchStatus(status) {
     el.textContent = text;
   } else if (status.client_id) {
     el.dataset.state = 'off';
-    el.textContent = 'Приложение сохранено, но Twitch не подключён — нажмите «Подключить Twitch».';
+    el.textContent = 'Приложение сохранено, но канал не подключён — нажмите «Подключить Twitch» (нужно только для наград за баллы).';
   } else {
     el.dataset.state = 'off';
-    el.textContent = 'Укажите Client ID и Client Secret приложения Twitch и нажмите «Сохранить».';
+    el.textContent = 'Client ID не указан — награды за баллы не подключены (это необязательно: чат и вход зрителей работают ниже).';
   }
   if (status.last_error) {
     el.dataset.state = 'off';
@@ -751,11 +751,34 @@ function renderRewards(rewards, selectedId) {
   sel.value = selectedId || '';
 }
 
+function renderChatStatus(status) {
+  const el = $('#chat-status');
+  if (!el) return;
+  if (!status) {
+    el.dataset.state = 'off';
+    el.textContent = 'Сервер server.py не запущен — чат недоступен.';
+    return;
+  }
+  if (!status.channel_login) {
+    el.dataset.state = 'off';
+    el.textContent = 'Укажите канал Twitch и нажмите «Сохранить чат».';
+    return;
+  }
+  if (status.chat_connected) {
+    el.dataset.state = 'on';
+    el.textContent = `Чат подключён (${status.chat_info || '#' + status.channel_login}) — вход зрителей и команда работают.`;
+  } else {
+    el.dataset.state = 'off';
+    el.textContent = `Канал #${status.channel_login}: ${status.chat_info || 'подключение…'}`;
+  }
+}
+
 async function renderTwitchPanel() {
   const warn = $('#twitch-origin-warning');
   if (warn) warn.hidden = twitchServerAvailable();
   if (!twitchServerAvailable()) {
     renderTwitchStatus(null);
+    renderChatStatus(null);
     renderDrops();
     return;
   }
@@ -768,10 +791,16 @@ async function renderTwitchPanel() {
     secretInput.value = '';
     secretInput.placeholder = status.has_secret ? 'Сохранён (оставьте пустым, чтобы не менять)' : 'Client Secret';
     $('#twitch-enabled').checked = !!status.enabled;
+    $('#chat-channel').value = status.channel_login || '';
+    $('#chat-command').value = status.chat_command || '';
+    $('#chat-cooldown').value = (status.chat_cooldown === undefined || status.chat_cooldown === null) ? 60 : status.chat_cooldown;
+    $('#chat-enabled').checked = status.chat_enabled !== false;
     renderRewards(status.rewards || [], status.reward_id);
     renderTwitchStatus(status);
+    renderChatStatus(status);
   } catch (err) {
     renderTwitchStatus(null);
+    renderChatStatus(null);
   }
   renderDrops();
 }
@@ -858,13 +887,30 @@ function drawCardFor(userName, opts = {}) {
       body: JSON.stringify({ redemption_id: opts.redemptionId }),
     }).catch(() => { /* оставим награду невыполненной — не критично */ });
   }
+  if (opts.userId) {
+    twitchFetch('api/drops', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: opts.userId,
+        user_login: opts.userLogin || '',
+        user_name: name,
+        card: { id: card.id, name: card.name, rarity: card.rarity, image: card.image },
+      }),
+    }).catch(() => { /* коллекция зрителя не сохранилась — не критично */ });
+  }
 }
 
 function handleTwitchEvent(msg) {
   if (!msg || typeof msg !== 'object') return;
-  if (msg.type === 'twitch-redeem' && msg.redemption) {
+  if ((msg.type === 'twitch-redeem' || msg.type === 'chat-draw') && msg.redemption) {
     const r = msg.redemption;
-    drawCardFor(r.user_name, { redemptionId: r.redemption_id || null, reward: r.reward_title || '' });
+    drawCardFor(r.user_name, {
+      redemptionId: r.redemption_id || null,
+      reward: r.reward_title || '',
+      userId: r.user_id || '',
+      userLogin: r.user_login || '',
+    });
   }
 }
 
@@ -998,6 +1044,58 @@ function bindTwitch() {
       toast('Сервер недоступен: ' + err.message);
     }
   });
+
+  // --- Чат Twitch (вход зрителей и команда выдачи) ---
+  $('#chat-save').addEventListener('click', async () => {
+    try {
+      const status = await twitchFetch('api/twitch/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel_login: $('#chat-channel').value.trim(),
+          chat_command: $('#chat-command').value.trim(),
+          chat_cooldown: Number($('#chat-cooldown').value) || 0,
+          chat_enabled: $('#chat-enabled').checked,
+        }),
+      });
+      state.twitch.status = status;
+      $('#chat-channel').value = status.channel_login || '';
+      $('#chat-command').value = status.chat_command || '';
+      $('#chat-cooldown').value = status.chat_cooldown;
+      renderChatStatus(status);
+      toast(status.channel_login ? `Канал #${status.channel_login} сохранён` : 'Канал не указан');
+    } catch (err) {
+      toast('Не удалось сохранить: ' + err.message);
+    }
+  });
+
+  $('#chat-test-send').addEventListener('click', async () => {
+    try {
+      await twitchFetch('api/chat/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: $('#chat-test-text').value,
+          login: $('#chat-test-login').value.trim(),
+        }),
+      });
+      toast('Тестовое сообщение обработано');
+    } catch (err) {
+      toast('Ошибка: ' + err.message);
+    }
+  });
+
+  // периодически обновляем только статусы (не трогая поля формы), пока открыта вкладка «Твич»
+  setInterval(async () => {
+    if (location.hash !== '#twitch' || !state.twitch.status) return;
+    if (!twitchServerAvailable()) return;
+    try {
+      const status = await twitchFetch('api/twitch/status');
+      state.twitch.status = status;
+      renderTwitchStatus(status);
+      renderChatStatus(status);
+    } catch { /* ignore */ }
+  }, 15000);
 }
 
 async function refreshRewards() {

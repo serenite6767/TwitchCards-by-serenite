@@ -160,8 +160,9 @@
       <div class="section-head">
         <div>
           <h1>Twitch</h1>
-          <p class="muted">Зрители выбивают карточки за каналовые баллы. Нужен запущенный server.py.</p>
+          <p class="muted">Чат Twitch: вход зрителей по коду и выдача карточек командой (Client ID не нужен). Награды за баллы — опционально.</p>
         </div>
+        <a class="btn" href="viewer.html" target="_blank" rel="noopener">Страница зрителя ↗</a>
       </div>
 
       <div class="notice" id="twitch-origin-warning" hidden>
@@ -171,8 +172,8 @@
 
       <div class="overlay-grid">
         <div class="glass">
-          <h2>1. Приложение Twitch</h2>
-          <p class="muted small">Создайте приложение в Twitch Developer Console (тип — Confidential). В поле OAuth Redirect URL укажите адрес ниже.</p>
+          <h2>1. Награды за баллы (необязательно)</h2>
+          <p class="muted small">Нужно только для выдачи карточек за каналовые баллы: создайте приложение в Twitch Developer Console (тип — Confidential) и укажите OAuth Redirect URL ниже. Для входа зрителей и команды в чате Client ID не нужен — см. блок «Чат Twitch» ниже.</p>
           <div class="copy-row">
             <code id="twitch-redirect-uri">http://localhost:8080/auth/callback</code>
             <button class="btn" type="button" id="copy-redirect">Копировать</button>
@@ -210,6 +211,29 @@
             </div>
             <p class="muted small">Локальная симуляция проверяет выбор карточки и оверлей. «Через сервер» проводит событие тем же путём, что и настоящая награда Twitch.</p>
           </div>
+        </div>
+      </div>
+
+      <div class="glass" style="margin-top:18px">
+        <h2>Чат Twitch — вход зрителей и команда выдачи (без Client ID)</h2>
+        <p class="muted small">Сервер сам анонимно читает чат вашего канала. Укажите логин канала: на странице <a href="viewer.html" target="_blank" rel="noopener">viewer.html</a> зритель получает код и пишет его в чат («Войти через Twitch»), а команда из чата (например <code>!карта</code>) выдаёт случайную карточку. Client ID и Client Secret для этого не нужны.</p>
+        <div class="fields">
+          <label class="field"><span>Канал Twitch (логин)</span><input id="chat-channel" autocomplete="off" spellcheck="false" placeholder="например serenite"></label>
+          <label class="field"><span>Команда выдачи карточки</span><input id="chat-command" autocomplete="off" spellcheck="false" placeholder="!карта"></label>
+          <label class="field"><span>Кулдаун на зрителя, сек</span><input id="chat-cooldown" type="number" min="0" max="3600" step="1" value="60"></label>
+        </div>
+        <div class="field-actions">
+          <button class="btn primary" type="button" id="chat-save">Сохранить чат</button>
+          <label class="check inline"><input type="checkbox" id="chat-enabled" checked><span>Выдавать карточки по команде из чата</span></label>
+        </div>
+        <p class="relay-status" id="chat-status">Проверяем…</p>
+        <h2>Проверка чата</h2>
+        <div class="fields">
+          <label class="field"><span>Текст сообщения (код входа или команда)</span><input id="chat-test-text" placeholder="!карта"></label>
+          <label class="field"><span>Ник зрителя</span><input id="chat-test-login" value="testuser"></label>
+        </div>
+        <div class="field-actions">
+          <button class="btn" type="button" id="chat-test-send">Отправить тестовое сообщение</button>
         </div>
       </div>
 

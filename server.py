@@ -10,6 +10,7 @@
 """
 import json
 import os
+import secrets
 import socket
 import threading
 import time
@@ -17,6 +18,7 @@ from html import escape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from chat import ChatReader
 from twitch import TwitchIntegration
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -78,22 +80,169 @@ TWITCH_EVENTS = Relay()
 REDIRECT_URI = (PUBLIC_URL + '/auth/callback') if PUBLIC_URL else ('http://localhost:%d/auth/callback' % PORT)
 TWITCH = TwitchIntegration(os.path.join(CONFIG_DIR, 'twitch_config.json'), REDIRECT_URI, TWITCH_EVENTS.publish)
 
+# ===== Зрители: сессии, выпадения, вход по коду из чата =====
+
+VIEWER_SESSIONS_FILE = os.path.join(CONFIG_DIR, 'viewer_sessions.json')
+VIEWER_DROPS_FILE = os.path.join(CONFIG_DIR, 'viewer_drops.json')
+CODE_TTL = 600
+MAX_DROPS_KEPT = 300
+
+
+def _load_json(path, default):
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _save_json(path, data):
+    try:
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+STATE_LOCK = threading.Lock()
+VIEWER_SESSIONS = _load_json(VIEWER_SESSIONS_FILE, {})
+VIEWER_DROPS = _load_json(VIEWER_DROPS_FILE, [])
+LOGIN_CODES = {}
+CHAT_COOLDOWNS = {}
+CHAT_CONNECTED = False
+CHAT_INFO = 'Канал не указан'
+
+
+def parse_cookies(header):
+    result = {}
+    for part in (header or '').split(';'):
+        if '=' in part:
+            key, value = part.split('=', 1)
+            result[key.strip()] = value.strip()
+    return result
+
+
+def viewer_cookie(sid):
+    return 'tc_viewer=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' % sid
+
+
+def create_viewer_session(user):
+    sid = secrets.token_urlsafe(24)
+    with STATE_LOCK:
+        VIEWER_SESSIONS[sid] = {'user': user, 'ts': int(time.time())}
+        _save_json(VIEWER_SESSIONS_FILE, VIEWER_SESSIONS)
+    return sid
+
+
+def cleanup_login_codes():
+    now = time.time()
+    for code in list(LOGIN_CODES.keys()):
+        entry = LOGIN_CODES.get(code)
+        if not entry or now - entry.get('ts', 0) > CODE_TTL:
+            LOGIN_CODES.pop(code, None)
+
+
+def make_login_code():
+    alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    return ''.join(secrets.choice(alphabet) for _ in range(6))
+
+
+def chat_get_settings():
+    with TWITCH.lock:
+        return {'channel': TWITCH.config.get('channel_login', '')}
+
+
+def chat_on_status(connected, info):
+    global CHAT_CONNECTED, CHAT_INFO
+    CHAT_CONNECTED = connected
+    CHAT_INFO = info
+
+
+def handle_chat_message(msg):
+    text = (msg.get('text') or '').strip()
+    if not text:
+        return
+    # 1) Вход зрителя: сообщение с кодом из viewer.html
+    tokens = [t.strip('.,!?;:()').upper() for t in text.split()]
+    with STATE_LOCK:
+        cleanup_login_codes()
+        for token in tokens:
+            entry = LOGIN_CODES.get(token)
+            if entry and not entry.get('user'):
+                entry['user'] = {
+                    'id': msg.get('user_id') or msg.get('login') or '',
+                    'login': msg.get('login') or '',
+                    'name': msg.get('name') or msg.get('login') or '',
+                }
+                return
+    # 2) Команда выдачи карточки (например, !карта)
+    with TWITCH.lock:
+        command = (TWITCH.config.get('chat_command') or '').strip().lower()
+        cooldown = int(TWITCH.config.get('chat_cooldown') or 0)
+        enabled = bool(TWITCH.config.get('chat_enabled', True))
+    if not enabled or not command:
+        return
+    low = text.lower()
+    if low == command or low.startswith(command + ' '):
+        key = msg.get('user_id') or msg.get('login') or 'anon'
+        now = time.time()
+        with STATE_LOCK:
+            if now - CHAT_COOLDOWNS.get(key, 0) < cooldown:
+                return
+            CHAT_COOLDOWNS[key] = now
+        TWITCH_EVENTS.publish({
+            'type': 'chat-draw',
+            'redemption': {
+                'redemption_id': None,
+                'user_id': msg.get('user_id') or '',
+                'user_login': msg.get('login') or '',
+                'user_name': msg.get('name') or msg.get('login') or 'Зритель',
+                'reward_title': command,
+                'redeemed_at': '',
+            },
+        })
+
+
+CHAT = ChatReader(chat_get_settings, handle_chat_message, chat_on_status)
+
+
+def twitch_status():
+    status = TWITCH.public_status()
+    status['chat_connected'] = CHAT_CONNECTED
+    status['chat_info'] = CHAT_INFO
+    return status
+
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
+    def handle_one_request(self):
+        # Клиент мог закрыть вкладку/обновить страницу, пока висел long-poll —
+        # обрыв соединения (Broken pipe / reset) не считаем ошибкой сервера.
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
     def end_headers(self):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
-    def _json(self, code, obj):
+    def _json(self, code, obj, set_cookie=None):
         data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(data)))
+        if set_cookie:
+            self.send_header('Set-Cookie', set_cookie)
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def _html(self, code, text):
         body = (
@@ -108,12 +257,28 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
-    def _redirect(self, location):
+    def _redirect(self, location, set_cookie=None):
         self.send_response(302)
         self.send_header('Location', location)
+        if set_cookie:
+            self.send_header('Set-Cookie', set_cookie)
         self.end_headers()
+
+    def _current_viewer(self):
+        cookies = parse_cookies(self.headers.get('Cookie', ''))
+        sid = cookies.get('tc_viewer', '')
+        if not sid:
+            return None, ''
+        with STATE_LOCK:
+            sess = VIEWER_SESSIONS.get(sid)
+        if not sess:
+            return None, ''
+        return sess.get('user') or None, sid
 
     def _read_json(self):
         try:
@@ -142,10 +307,41 @@ class Handler(SimpleHTTPRequestHandler):
             return
         # --- Twitch ---
         if parsed.path == '/api/twitch/status':
-            self._json(200, TWITCH.public_status())
+            self._json(200, twitch_status())
             return
         if parsed.path == '/api/twitch/events':
             self._long_poll_json(TWITCH_EVENTS, parsed)
+            return
+        # --- Зрители ---
+        if parsed.path == '/api/viewer/me':
+            user, _sid = self._current_viewer()
+            self._json(200, {'user': user})
+            return
+        if parsed.path == '/api/viewer/drops':
+            user, _sid = self._current_viewer()
+            if not user:
+                self._json(401, {'error': 'not logged in'})
+                return
+            with STATE_LOCK:
+                mine = [d for d in VIEWER_DROPS if d.get('user_id') == user.get('id')]
+            mine.sort(key=lambda d: d.get('ts', 0), reverse=True)
+            self._json(200, {'user': user, 'drops': mine[:200]})
+            return
+        if parsed.path == '/api/viewer/login-status':
+            qs = parse_qs(parsed.query)
+            code = (qs.get('code') or [''])[0].strip().upper()
+            user = None
+            with STATE_LOCK:
+                cleanup_login_codes()
+                entry = LOGIN_CODES.get(code)
+                if entry and entry.get('user'):
+                    user = entry['user']
+                    LOGIN_CODES.pop(code, None)
+            if not user:
+                self._json(200, {'ok': False})
+                return
+            sid = create_viewer_session(user)
+            self._json(200, {'ok': True, 'user': user}, set_cookie=viewer_cookie(sid))
             return
         if parsed.path == '/api/twitch/rewards':
             try:
@@ -165,9 +361,13 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/auth/callback':
             try:
-                TWITCH.handle_callback(parse_qs(parsed.query))
+                result = TWITCH.handle_callback(parse_qs(parsed.query))
             except Exception as exc:
-                self._html(400, 'Ошибка подключения Twitch: %s' % exc)
+                self._html(400, 'Ошибка входа через Twitch: %s' % exc)
+                return
+            if result.get('mode') == 'viewer':
+                sid = create_viewer_session(result.get('user') or {})
+                self._redirect('/viewer.html', viewer_cookie(sid))
                 return
             self._redirect('/#twitch')
             return
@@ -193,10 +393,76 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError as exc:
                 self._json(400, {'error': str(exc)})
                 return
-            self._json(200, TWITCH.update_config(patch))
+            TWITCH.update_config(patch)
+            CHAT.notify()
+            self._json(200, twitch_status())
             return
         if parsed.path == '/api/twitch/disconnect':
-            self._json(200, TWITCH.disconnect())
+            TWITCH.disconnect()
+            self._json(200, twitch_status())
+            return
+        # --- Зрители и чат ---
+        if parsed.path == '/api/viewer/login-code':
+            with TWITCH.lock:
+                channel = (TWITCH.config.get('channel_login') or '').strip().lstrip('#')
+            if not channel:
+                self._json(400, {'error': 'Стример ещё не указал канал Twitch'})
+                return
+            code = make_login_code()
+            with STATE_LOCK:
+                cleanup_login_codes()
+                LOGIN_CODES[code] = {'ts': time.time(), 'user': None}
+            self._json(200, {'code': code, 'channel': channel, 'ttl': CODE_TTL})
+            return
+        if parsed.path == '/api/viewer/logout':
+            _user, sid = self._current_viewer()
+            if sid:
+                with STATE_LOCK:
+                    VIEWER_SESSIONS.pop(sid, None)
+                    _save_json(VIEWER_SESSIONS_FILE, VIEWER_SESSIONS)
+            self._json(200, {'ok': True}, set_cookie='tc_viewer=; Path=/; Max-Age=0; SameSite=Lax')
+            return
+        if parsed.path == '/api/drops':
+            try:
+                data = self._read_json()
+            except ValueError as exc:
+                self._json(400, {'error': str(exc)})
+                return
+            user_id = str((data or {}).get('user_id') or '')
+            card = (data or {}).get('card') or {}
+            if not user_id or not card:
+                self._json(400, {'error': 'need user_id and card'})
+                return
+            entry = {
+                'user_id': user_id,
+                'user_login': str(data.get('user_login') or ''),
+                'user_name': str(data.get('user_name') or ''),
+                'card': {
+                    'id': str(card.get('id') or ''),
+                    'name': str(card.get('name') or ''),
+                    'rarity': str(card.get('rarity') or 'gray'),
+                    'image': str(card.get('image') or ''),
+                },
+                'ts': int(time.time()),
+            }
+            with STATE_LOCK:
+                VIEWER_DROPS.append(entry)
+                if len(VIEWER_DROPS) > MAX_DROPS_KEPT:
+                    del VIEWER_DROPS[:-MAX_DROPS_KEPT]
+                _save_json(VIEWER_DROPS_FILE, VIEWER_DROPS)
+            self._json(200, {'ok': True})
+            return
+        if parsed.path == '/api/chat/test':
+            try:
+                data = self._read_json()
+            except ValueError:
+                data = {}
+            text = str((data or {}).get('text') or '')
+            login = str((data or {}).get('login') or 'testuser').strip().lower() or 'testuser'
+            name = str((data or {}).get('display_name') or login)
+            user_id = str((data or {}).get('user_id') or ('test-' + login))
+            handle_chat_message({'user_id': user_id, 'login': login, 'name': name, 'text': text})
+            self._json(200, {'ok': True})
             return
         if parsed.path == '/api/twitch/fulfill':
             try:
@@ -282,6 +548,7 @@ def main():
         print('  Публичный адрес: %s' % PUBLIC_URL, flush=True)
     print('Остановить: Ctrl+C', flush=True)
     TWITCH.start_polling()
+    CHAT.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

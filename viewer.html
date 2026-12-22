@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TwitchCards — мои карточки</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffc94a'/%3E%3Cstop offset='.55' stop-color='%23ad6bff'/%3E%3Cstop offset='1' stop-color='%235b93ff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='3' y='3' width='26' height='26' rx='8' fill='url(%23g)'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="stylesheet" href="assets/css/viewer.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="viewer.html" aria-label="TwitchCards">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>TwitchCards</span>
+    </a>
+    <div class="viewer-account" id="viewer-account" hidden>
+      <span class="viewer-name" id="viewer-name"></span>
+      <button class="btn ghost" type="button" id="viewer-logout">Выйти</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="glass viewer-hero" id="viewer-login-section" hidden>
+      <h1>Мои карточки</h1>
+      <p class="muted">Войдите через Twitch — здесь появятся карточки, которые вы выбили на стриме за каналовые баллы или командой в чате.</p>
+
+      <div class="viewer-login-start" id="viewer-login-start">
+        <button class="btn primary viewer-login-btn" type="button" id="viewer-login-btn">Войти через Twitch</button>
+        <p class="viewer-error" id="viewer-login-error" hidden></p>
+      </div>
+
+      <div class="viewer-login-code" id="viewer-login-code" hidden>
+        <p class="muted">Напишите этот код в чат канала — вход подтвердится автоматически:</p>
+        <div class="viewer-code" id="viewer-code">------</div>
+        <ol class="viewer-steps">
+          <li>Откройте <a id="viewer-chat-link" href="#" target="_blank" rel="noopener">чат канала на Twitch</a>.</li>
+          <li>Отправьте в чат сообщение с кодом выше (можно просто код).</li>
+          <li>Страница сама откроет ваши карточки после подтверждения.</li>
+        </ol>
+        <p class="viewer-status" id="viewer-login-status-text">Ждём сообщение в чате…</p>
+        <button class="btn ghost" type="button" id="viewer-login-cancel">Отмена</button>
+      </div>
+    </section>
+
+    <section id="viewer-cabinet" hidden>
+      <div class="section-head">
+        <div>
+          <h1 id="viewer-hello">Мои карточки</h1>
+          <p class="muted" id="viewer-count"></p>
+        </div>
+      </div>
+      <div class="card-grid" id="viewer-grid"></div>
+      <div class="empty" id="viewer-empty" hidden>
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="5" width="13" height="17" rx="2.5"/><path d="M8 2.5h10.5A2.5 2.5 0 0 1 21 5v13"/>
+          </svg>
+        </div>
+        <h2>Карточек пока нет</h2>
+        <p class="muted">Погасите награду за баллы или напишите команду в чат во время стрима — карточка появится здесь.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="assets/js/store.js"></script>
+  <script src="assets/js/viewer.js"></script>
+</body>
+</html>
